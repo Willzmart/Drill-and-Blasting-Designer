@@ -1,0 +1,65 @@
+import altair as alt
+import pandas as pd
+import streamlit as st
+
+from comun.macizo import o_ejemplo
+from calculos import cargas as c
+from calculos import mathews as mt
+from vistas.comun import metric_row
+
+
+def render():
+    ss = st.session_state
+    st.title("Estabilidad de tajeos (Mathews)")
+    st.subheader("1 · Macizo rocoso")
+    cc = st.columns(4)
+    rqd = cc[0].number_input("RQD (%)", 0.0, 100.0, o_ejemplo("rqd", 85.0))
+    jn = cc[1].number_input("Jn", 0.5, 20.0, 3.0, 0.5)
+    jr = cc[2].number_input("Jr", 0.5, 4.0, 3.0, 0.5)
+    ja = cc[3].number_input("Ja", 0.75, 20.0, 1.0, 0.25)
+    q = mt.qc(rqd, jn, jr, ja)
+
+    st.subheader("2 · Tajeo")
+    cc = st.columns(4)
+    ancho = cc[0].number_input("Ancho (potencia) (m)", 0.5, 100.0, 25.0)
+    largo = cc[1].number_input("Longitud (m)", 1.0, 300.0, 30.0)
+    alto = cc[2].number_input("Altura (m)", 1.0, 300.0, 75.0)
+    buz = cc[3].number_input("Buzamiento de la veta (°)", 45.0, 90.0, 80.0)
+    cc = st.columns(4)
+    z = cc[0].number_input("Profundidad (m)", 10.0, 3000.0, o_ejemplo("prof", 1000.0), 10.0)
+    gamma = cc[1].number_input("γ (t/m³)", 1.5, 5.0, o_ejemplo("gamma", 2.75), 0.05)
+    k = cc[2].number_input("K", 0.1, 5.0, o_ejemplo("k", 1.4), 0.1)
+    sc = cc[3].number_input("σc roca intacta (MPa)", 1.0, 400.0, o_ejemplo("ucs", 120.0))
+    sv = c.tension_vertical(gamma, z)
+    metric_row([("Qc", f"{q:.2f}"), ("σv (MPa)", f"{sv:.1f}"), ("σh (MPa)", f"{k * sv:.1f}")])
+
+    st.subheader("3 · Esfuerzos inducidos y junta crítica")
+    st.caption("El esfuerzo inducido en cada superficie se lee de las curvas de Mathews (Fig. del ejemplo 17) "
+               "o de un modelo numérico. Los valores por defecto son los del ejemplo 17.")
+    cc = st.columns(4)
+    ind = {
+        "Corona": cc[0].number_input("σ1 corona (MPa)", 0.0, 500.0, 70.0),
+        "Caja techo": cc[1].number_input("σ1 caja techo (MPa)", 0.0, 500.0, 28.5),
+        "Caja piso": cc[2].number_input("σ1 caja piso (MPa)", 0.0, 500.0, 28.5),
+        "Laterales": cc[3].number_input("σ1 laterales (MPa)", 0.0, 500.0, 38.0),
+    }
+    bj = st.number_input("Buzamiento de la junta crítica (°)", 0.0, 90.0, 0.0)
+
+    filas = mt.tajeo_rectangular(ancho, largo, alto, buz, sv, k, sc, q, ind, bj)
+    df = pd.DataFrame(filas).rename(columns={"superficie": "Superficie"})
+    st.dataframe(df.round(2), hide_index=True, width="stretch")
+
+    graf = alt.Chart(df).mark_circle(size=140).encode(
+        x=alt.X("S:Q", scale=alt.Scale(type="log", domain=[1, 60]), title="Radio hidráulico S (m)"),
+        y=alt.Y("N:Q", scale=alt.Scale(type="log", domain=[0.01, 1000]), title="Número de estabilidad N"),
+        color="Superficie:N", tooltip=["Superficie", alt.Tooltip("N:Q", format=".2f"), alt.Tooltip("S:Q", format=".2f")])
+    st.altair_chart(graf, width="stretch")
+    st.info("Ubica cada punto (S, N) en el gráfico de Mathews ampliado y en los contornos de isoprobabilidad "
+            "del libro (Fig. 80 a 83) para leer la probabilidad de estabilidad, falla y falla mayor. "
+            "La app no incluye esas curvas porque el libro no publica sus ecuaciones.")
+    st.caption("A: lineal entre σc/σ1 = 2 (0.1) y 10 (1.0). B: curva digitalizada (0°→0.5, 20°→0.2, 90°→1.0). "
+               "C = 8 − 7·cos(buzamiento).")
+    corona = next(f for f in filas if f["superficie"] == "Corona")
+    if st.button("Enviar N y S de la corona al cable bolting", width="stretch"):
+        ss.mathews_corona = (corona["N"], corona["S"])
+        st.toast("Enviado")
