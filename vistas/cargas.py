@@ -4,6 +4,9 @@ import streamlit as st
 from comun.macizo import o_ejemplo
 from calculos import cargas as c
 from calculos import pernos as p
+from calculos import dibujo3d
+from calculos.dibujo import Sostenimiento
+from vistas.dibujo import ver
 from vistas.comun import metric_row, num
 
 
@@ -103,6 +106,9 @@ def render():
         st.bar_chart(df.set_index("Método")["Presión (t/m²)"], horizontal=True)
 
         elegido = st.selectbox("Carga que paso al diseño de pernos", df["Método"])
+        hq = next(f for f in filas if f.metodo == elegido).presion / gamma2
+        ver(dibujo3d.labor(Sostenimiento(ancho, ancho, h_carga=hq)), "v3_carga",
+            f"Altura de roca equivalente a la carga elegida: {hq:.2f} m. El alto de la labor se dibuja igual al ancho.")
         if st.button("Usar esta carga", width="stretch"):
             fila = next(f for f in filas if f.metodo == elegido)
             ss.peso_t_m = fila.presion * ancho  # t por metro de avance
@@ -127,6 +133,7 @@ def render():
         metric_row([("Sobreexcavación (m)", f"{m.sobreexcavacion:.2f}"),
                     ("Peso (t/m)", f"{m.peso_por_metro:.2f}"),
                     ("Perno mínimo (m)", f"{m.long_min_perno:.2f}")])
+        ver(dibujo3d.labor(Sostenimiento(b, h, rf=m.rf, a_eq=m.a)), "v3_martin")
         if st.button("Usar peso y longitud en el diseño de pernos", width="stretch"):
             ss.peso_t_m = m.peso_por_metro
             ss.long_min_perno = m.long_min_perno

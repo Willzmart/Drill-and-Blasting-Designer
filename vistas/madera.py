@@ -3,6 +3,8 @@ import streamlit as st
 from comun.macizo import o_ejemplo
 from calculos import cimbras as ci
 from calculos import madera as md
+from calculos import dibujo3d
+from vistas.dibujo import ver
 from vistas.comun import metric_row, veredicto
 
 
@@ -40,6 +42,7 @@ def render():
                   else f"Falla por corte en el destaje ({r.tau:.1f} > {tad:.0f} kg/cm²)")
         veredicto(r.poste_ok, f'Poste Ø {pulg}" resiste flexión + flambeo' if r.poste_ok
                   else f'Poste Ø {pulg}" falla: aumentar el diámetro o reducir el espaciamiento')
+        ver(dibujo3d.cuadros(lc, ly, a, pulg, alfa * lc), "v3_cuadros")
         st.caption("ω se toma de la tabla con λ (filas = decenas, columnas = unidades) e interpolando. "
                    "El ejemplo 12 entra a la tabla con el radio de giro como columna (ω = 1.44); con λ = 42 sale ω ≈ 1.39.")
 
@@ -59,6 +62,7 @@ def render():
         metric_row([("λ", f"{p.lam:.1f}"), ("ω", f"{p.omega:.2f}"), ("σ actuante (kg/cm²)", f"{p.sigma:.1f}"),
                     ("FS", f"{p.fs:.1f}")])
         veredicto(p.fs >= 1.5, f"Puntal de {dp}\" {'adecuado' if p.fs >= 1.5 else 'insuficiente'} (FS = {p.fs:.1f})")
+        ver(dibujo3d.puntales(buz, alt / 100, e, dp, p.ht), "v3_puntales", "Los puntales se dibujan normales a las cajas.")
         st.subheader("Jack Pot")
         metric_row([("Carga máx. del puntal (t)", f"{p.p_max:.1f}"), ("Presión máx. de inflado (MPa)", f"{p.inflado_mpa:.1f}"),
                     ("Jack Pot sugerido", f"{p.jack_pot} mm" if p.jack_pot else "> 260 mm")])

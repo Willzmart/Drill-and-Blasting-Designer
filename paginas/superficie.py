@@ -6,6 +6,7 @@ import streamlit as st
 
 from superficie import diseno as D
 from superficie import graficos as G
+from superficie import graficos3d as G3
 from superficie import motor as M
 from superficie.diseno import fm, fx, gr, pl
 
@@ -85,6 +86,20 @@ def avisos(lista):
 
 def figura(f, clave):
     st.plotly_chart(f, key=clave, config=G.CFG, width="stretch")
+
+
+def modo(clave, ops, inicial=0):
+    """Selector de vista que recuerda lo elegido al cambiar de sección o de página."""
+    m = ss.setdefault("vista_sup", {})
+    v = m.get(clave) if m.get(clave) in ops else ops[inicial]
+    m[clave] = st.segmented_control("Vista", ops, default=v, key=f"ed_v_{clave}", label_visibility="collapsed") or v
+    return m[clave]
+
+
+def en3d(f, clave, v=1, nota=""):
+    st.plotly_chart(f, key=clave, config=G3.E.CFG, width="stretch")
+    st.caption("Arrastra para girar, pellizca o usa la rueda para acercar, y toca la leyenda para ocultar elementos." +
+               (f" La vertical está ampliada {fx(v)} veces." if v > 1.2 else "") + (" " + nota if nota else ""))
 
 
 def editor(nombre, firma, filas, columnas, config, **kw):
@@ -167,6 +182,8 @@ if R.aux:
     else:
         fila(("qa", "Largo del bolo (m)"), ("qb", "Ancho (m)"), ("qc", "Alto (m)"), ("qe", "Condición"), ("qf", "Explosivo"))
     avisos(a.avisos)
+    f3, nota3 = G3.bloque(S)
+    en3d(f3, "g3_blo", nota=nota3)
     tabla(a.tabla)
     st.caption(a.nota)
     st.stop()
@@ -258,8 +275,12 @@ def _p80():
 
 def seccion_diseno():
     if R.ok:
-        f, v = G.seccion(S, R)
-        figura(f, "g_sec")
+        if modo("dis", ["Vista 3D", "Sección"]) == "Vista 3D":
+            f, v = G3.banco(S, R)
+            en3d(f, "g3_ban", v, "El grosor de los taladros está exagerado.")
+        else:
+            f, v = G.seccion(S, R)
+            figura(f, "g_sec")
         st.caption(f"{fx(R.t.L)} m por taladro{' en promedio' if R.t.prom else ''}. Toca un taladro para ver su carga. Su ancho está exagerado"
                    + (f" y la escala vertical está ampliada {fx(v)} veces." if v > 1.2 else "."))
         avisos(D.avisos_diseno(S, R))
@@ -379,7 +400,11 @@ def seccion_macizo():
 
     if R.ok:
         st.subheader("Efecto en la malla", anchor=False)
-        figura(G.planta(S, R, "fallas"), "g_plf")
+        if modo("mac", ["Vista 3D", "Planta"]) == "Vista 3D":
+            f, v = G3.macizo(S, R)
+            en3d(f, "g3_mac", v, "Las familias no tienen posición propia: se muestra un plano de cada una repartido a lo largo del frente." if R.fam.out else "")
+        else:
+            figura(G.planta(S, R, "fallas"), "g_plf")
         avisos(D.avisos_macizo(S, R))
         campo("autoL", "Pasar las familias a la volabilidad (RMD, JPS, JPO)")
         campo("corta", "Retirar explosivo donde el taladro cruza una falla")
@@ -430,7 +455,11 @@ def seccion_salida():
     st.subheader("Secuencia de salida", anchor=False)
     st.write(f"{len(R.hs)} taladros en {fx(q.fin, 0)} ms." + (f" Antes salen {len(R.pc)} de precorte con {fx(q.mp, 0)} kg por retardo." if R.pc else "")
              + f" En la ventana de 8 ms más cargada salen {q.n} taladros con **{fx(q.mic, 0)} kg**.")
-    figura(G.planta(S, R), "g_pla")
+    if modo("sal", ["Vista 3D", "Planta"]) == "Vista 3D":
+        f, v = G3.salida(S, R)
+        en3d(f, "g3_sal", v, "Los números son los milisegundos de salida.")
+    else:
+        figura(G.planta(S, R), "g_pla")
     fila(("trb", "Entre taladros (ms)"), ("trf", "Entre filas (ms)"), ("sal", "Salida"))
     st.button("Usar tiempos del manual", on_click=D.tiempos_manual, args=(S,))
     avisos(D.avisos_secuencia(S, R))
@@ -450,6 +479,21 @@ def seccion_salida():
 
 
 # ================================================================ ANÁLISIS
+def vista_volumen(tipo, corte, plano):
+    if modo("vol" + tipo, ["Vista 3D", "Sección"]) != "Vista 3D":
+        return plano()
+    firma = repr({k: v for k, v in S.items() if k not in ("med", "por")})
+    c = ss.setdefault("_vol3", {})
+    if c.get(tipo, (None,))[0] != firma:
+        with st.spinner("Calculando el volumen…"):
+            c[tipo] = (firma, G3.volumen(S, R, tipo, corte))
+    f, v, parcial, hay = c[tipo][1]
+    n = f"Se calcularon los {G3.MAX_TAL} taladros del centro del frente." if parcial else ""
+    if not hay:
+        n += " Ninguna zona del volumen alcanza estos niveles."
+    en3d(f, f"g3_vol{tipo}", v, n)
+
+
 def seccion_analisis():
     k = R.k
     if R.kz:
@@ -464,11 +508,11 @@ def seccion_analisis():
     fila(("W", "Desviación de perforación (m)"), ("fA", "Corrección del factor de roca"))
     e, d = M.campo(R.p, R.hs, "e"), M.campo(R.p, R.hs, "d")
     st.subheader(f"{fx(e.bajo * 100, 0)} % del banco recibe menos de lo que pide Lilly", anchor=False)
-    figura(G.energia(S, R, e), "g_en")
+    vista_volumen("e", e, lambda: figura(G.energia(S, R, e), "g_en"))
     st.caption(f"Lilly pide {fx(e.req, 2)} kg/t para BI {fx(R.bi, 0)}; el diseño entrega {fx(e.med, 2)} kg/t. El mapa de Kleine se escala para que su mediana sea ese factor."
                + (f" Sin las fallas serían {fx(e.bajo0 * 100, 0)} %: la diferencia es la sombra de energía detrás de ellas." if R.p.F else ""))
     st.subheader(f"Nuevas fracturas entran {'más de ' if d.borde[1] else ''}{fx(d.pen[1])} m {'en la pared final' if R.p.pared else 'detrás de la última fila'}", anchor=False)
-    figura(G.dano(S, R, d), "g_da")
+    vista_volumen("d", d, lambda: figura(G.dano(S, R, d), "g_da"))
     q = [M.radio_dano(R.p, R.t, m) for m in (.25, 1, 4)] if R.t.segs else [0, 0, 0]
     st.caption(f"PPV crítica {fx(d.pc, 0)} mm/s. Un taladro de producción extiende fracturas hasta {fx(q[0])} m, crea nuevas hasta {fx(q[1])} m y fractura intensamente hasta {fx(q[2])} m. "
                "No descuenta el efecto del precorte." + (" El halo se reduce al cruzar una falla, pero los gases pueden abrirla: revísala después del disparo." if R.p.F else ""))

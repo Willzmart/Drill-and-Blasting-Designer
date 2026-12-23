@@ -243,6 +243,88 @@ def test_guardar_y_abrir():
     assert b.session_state["fallas"][0]["n"] == "F1"
 
 
+# ---------------------------------------------------------------- vistas 3D
+MODULOS = ["metal", "desp", "rampa", "cantera", "escollera", "trinchera", "ladera", "zanja", "nivel", "cimen", "prevol"]
+
+
+def _superficie(m, fallas=True):
+    from superficie import diseno as D
+    S = D.nuevo()
+    D.cambiar_modulo(S, m)
+    if fallas:
+        S["fal"] = D.limpiar_fallas([dict(n="F1", d=70, a=200, e=.4, x=4, y=6, r=3, phi=20)])
+    return S, D.calcular(S)
+
+
+@pytest.mark.parametrize("m", MODULOS)
+def test_superficie_3d(m):
+    from superficie import graficos3d as G3
+    from superficie import motor as M
+    S, R = _superficie(m)
+    for g in (G3.banco, G3.macizo, G3.salida):
+        assert len(g(S, R)[0].data) > 5
+    e, d = M.campo(R.p, R.hs, "e"), M.campo(R.p, R.hs, "d")
+    X, Z = np.meshgrid(d.xs, d.zs)
+    k = np.isfinite(d.a) & (d.a > 1)
+    P = np.c_[X[k], np.full(k.sum(), d.y0), Z[k]]
+    assert np.allclose(G3.valores(R, P, "v"), d.a[k], rtol=1e-3)          # la PPV 3D es la misma del mapa 2D
+    X, Z = np.meshgrid(e.xs, e.zs)
+    k = np.isfinite(e.a) & (Z < S["H"])
+    q = G3.valores(R, np.c_[X[k], np.full(k.sum(), e.y0), Z[k]], "e") * G3.escala(R, e) / e.a[k]
+    assert np.median(q) == pytest.approx(1, abs=.02)                      # y la energía usa la misma escala
+    for t, z in (("e", e), ("d", d)):
+        assert G3.volumen(S, R, t, z, n=(10, 12, 10))[3]
+
+
+def test_superficie_3d_no_sale_en_espejo():
+    """Con la salida al Norte: derecha de la vista = Este. Un plano que buza al Este debe tener normal hacia +X."""
+    from superficie import motor as M
+    k = M.local(M.N(n="F", e=.1, x=0, y=0, r=0, d=60, a=90, phi=0), 0)
+    n = np.array([k.ny, -k.nx, -k.nz])
+    n *= np.sign(n[2])
+    assert np.allclose(n, M.normal(60, 90), atol=1e-9)
+    n0 = M.local(M.N(n="F", e=.1, x=0, y=0, r=0, d=60, a=0, phi=0), 0)
+    m = np.array([n0.ny, -n0.nx, -n0.nz])
+    assert np.allclose(m * np.sign(m[2]), M.normal(60, 0), atol=1e-9)
+
+
+def test_corte_de_plano_con_caja():
+    from nucleo.escena import corte_caja
+    P = corte_caja((1, 1, 1), (.5, .5, .5), (0, 0, 0), (1, 1, 1))
+    assert len(P) == 6 and np.allclose(P.sum(1), 1.5)
+    assert corte_caja((0, 0, 1), (0, 0, 5), (0, 0, 0), (1, 1, 1)) is None
+
+
+def test_pernos_3d_coinciden_con_la_planta():
+    from calculos.dibujo import Sostenimiento, figura_planta
+    from calculos.dibujo3d import _anclajes
+    for tb in (True, False):
+        for esp in (.9, 1.2, 1.5):
+            s = Sostenimiento(4.5, 4.0, pernos_long=2.4, pernos_esp=esp)
+            plano = next(t for t in figura_planta(s, 6.0, tb).data if t.name.startswith("Pernos"))
+            assert len(_anclajes(s, esp, 6.0, tb)) == len(plano.x)
+
+
+@pytest.mark.parametrize("sec", ["Diseño", "Macizo", "Salida", "Análisis"])
+def test_superficie_alterna_3d_y_2d(sec):
+    at = abrir("superficie")
+    b = next(x for x in at.button_group if x.key == "sec")
+    b.set_value(sec).run()
+    assert not at.exception
+    for x in [x.key for x in at.button_group if x.key.startswith("ed_v_")]:
+        g = next(y for y in at.button_group if y.key == x)
+        g.set_value(g.options[1] if isinstance(g.options[1], str) else g.options[1].content).run()
+        assert not at.exception
+
+
+def test_malla_y_dano_en_3d():
+    at = _con_falla(abrir())
+    for v in ("Sección", "Vista 3D"):
+        at.radio(key="dn_ver").set_value(v).run()
+        assert not at.exception
+    assert at.radio(key="fr_ver").value == "Vista 3D"
+
+
 def test_archivo_ajeno():
     from comun import proyecto
     for t in ("{}", "[]", '{"esquema": "otro"}'):

@@ -2,6 +2,9 @@ import pandas as pd
 import streamlit as st
 
 from calculos import altos_esfuerzos as ae
+from calculos import dibujo3d
+from comun.macizo import datos
+from vistas.dibujo import ver
 from vistas.comun import metric_row, veredicto
 
 
@@ -30,6 +33,9 @@ def render():
         if e.eg:
             st.caption(f"Componente cinética {e.ek:.1f} kJ + gravitatoria {e.eg:.1f} kJ.")
 
+        M = st.session_state.get("malla") or dict(ancho=4.0, alto=4.0)
+        ver(dibujo3d.eyeccion(m, di, r, datos()["gamma"], M["ancho"], M["alto"], ubic), "v3_eyec",
+            f"Labor de {M['ancho']:.1f} × {M['alto']:.1f} m. El bloque se dibuja como un cubo de esa masa.")
         st.subheader("Sistema de sostenimiento")
         elegidos = st.multiselect("Elementos que trabajan juntos", list(ae.ELEMENTOS_ENERGIA),
                                   default=["Shotcrete con malla reforzada", "Yielding Super Swellex"])

@@ -11,6 +11,9 @@ from calculos import pernos as pe
 from calculos.dibujo_estructural import estereograma, figura_cuna_seccion, figura_cunas
 from comun import estructuras, macizo
 from comun.memoria import tabla as tabla_viva
+from calculos.dibujo import Sostenimiento, contorno
+from nucleo import vistas3d
+from vistas.dibujo import ver
 from vistas.comun import metric_row, veredicto
 
 COLS = ["Buzamiento (°)", "Dir. buzamiento (°)", "Persistencia (m)", "Abertura (mm)"]
@@ -65,7 +68,7 @@ def render():
     c1, c2 = st.columns(2)
     rumbo = macizo.campo(c1, "rumbo")
     n_fam = c2.slider("Número de familias", 1, 6, 3, key="n_fam")
-    t0, t1, t2, t3, t4, t5 = st.tabs(["Fallas", "Mapeo", "Estereograma", "Familias", "Orientación vs. labor", "Cuñas y pernos"])
+    t0, t6, t1, t2, t3, t4, t5 = st.tabs(["Fallas", "Vista 3D", "Mapeo", "Estereograma", "Familias", "Orientación vs. labor", "Cuñas y pernos"])
     with t0:
         F = estructuras.editor_fallas()
         if F:
@@ -81,7 +84,17 @@ def render():
         metric_row([("Discontinuidades", len(df)),
                     ("Persistencia mediana (m)", f"{df[COLS[2]].median():.1f}" if df[COLS[2]].notna().any() else "—"),
                     ("Abertura mediana (mm)", f"{df[COLS[3]].median():.2f}" if df[COLS[3]].notna().any() else "—")])
+    M = ss.get("malla") or dict(ancho=4.0, alto=4.0)
+
+    def en3d(fam):
+        with t6:
+            if ss.get("fam_ejemplo") and fam:
+                st.warning("Las familias son las del mapeo de ejemplo.")
+            Lv = st.slider("Tramo a mostrar (m)", 3.0, 30.0, max(8.0, min(30.0, max([f["y"] + 3 for f in F], default=8.0))), 1.0)
+            ver(vistas3d.estructuras(contorno(Sostenimiento(M["ancho"], M["alto"]), 30), F, fam, rumbo, Lv), "v3_estr",
+                "Las fallas van en su posición; de cada familia se muestra un plano medio, repartido a lo largo de la labor.")
     if len(df) < 3:
+        en3d([])
         st.warning("Ingresa al menos 3 discontinuidades.")
         return
     dips, dds = df[COLS[0]].tolist(), df[COLS[1]].tolist()
@@ -138,6 +151,7 @@ def render():
         st.caption("Fricción sugerida (editable): cerrada 35°, 0.1–1 mm 31°, 1–5 mm 27°, > 5 mm o relleno blando ≤ 18°. "
                    "Es una regla práctica: reemplázala con ensayos de corte o con Barton-Bandis.")
 
+        en3d(ss.fam_frente)
         st.subheader("Condición de juntas para el RMR")
         pp = [f.persistencia for f in fams if pd.notna(f.persistencia)]
         aa = [f.abertura for f in fams if pd.notna(f.abertura)]
@@ -225,7 +239,7 @@ def render():
                 else:
                     veredicto(s.cumple, f"{c.superficie}: {s.pernos} pernos de {cap:.1f} t, L ≥ {s.long_min:.1f} m → "
                               f"FS {s.fs:.2f}" + ("" if s.cumple else " (cerrar la malla o usar pernos de mayor capacidad)"))
-        c1, c2 = st.tabs(["Vista 3D", "Sección"])
+        c1, c2 = st.tabs(["Cuñas en 3D", "Sección"])
         with c1:
             st.plotly_chart(figura_cunas(cunas, ancho, alto, rumbo), width="stretch")
         with c2:

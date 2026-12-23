@@ -76,5 +76,5 @@ def render():
                "acero interior en el tercio junto al dado. Recubrimiento mínimo 4 cm.")
 
     st.subheader("4 · Dibujo")
-    dibujo.mostrar(Sostenimiento(2 * r, h + r, arco_cm=hh, arco_esp=a, shotcrete_cm=5.0, h_carga=alfa * la,
+    dibujo.mostrar(Sostenimiento(2 * r, h + r, arco_cm=hh, arco_b_cm=bb, arco_esp=a, shotcrete_cm=5.0, h_carga=alfa * la,
                                  titulo=f"{tipo} {bb:.0f} × {hh:.0f} cm @ {a:.2f} m"), "arco")

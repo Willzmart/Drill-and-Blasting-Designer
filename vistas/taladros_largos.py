@@ -3,6 +3,8 @@ import streamlit as st
 
 from comun.macizo import o_ejemplo
 from calculos import taladros_largos as tl
+from calculos import dibujo3d
+from vistas.dibujo import ver
 from vistas.comun import metric_row
 
 
@@ -38,6 +40,7 @@ def render():
         st.dataframe(pd.DataFrame([{"Sección": x.n, "Abertura Ah (m)": round(x.abertura, 2),
                                     "Burden B (m)": round(x.burden, 2), "Burden práctico B' (m)": round(x.practico, 2)}
                                    for x in s.secciones]), hide_index=True, width="stretch")
+        ver(dibujo3d.slot(s, phi1, phi2, int(n_al), lt), "v3_slot", "La posición de los alivios es ilustrativa. Los taladros usan el burden práctico B'.")
         if s.l_equivalente < lt:
             st.info(f"Con {n_al} alivios el avance teórico es {s.l_equivalente:.1f} m; el resto se compensa "
                     "con la secuencia de salida (pestaña siguiente).")

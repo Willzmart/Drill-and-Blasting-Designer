@@ -2,6 +2,8 @@ import streamlit as st
 
 from comun.macizo import o_ejemplo
 from calculos import cable_bolting as cb
+from calculos import dibujo3d
+from vistas.dibujo import ver
 from vistas.comun import metric_row, veredicto
 
 
@@ -28,6 +30,7 @@ def render():
                     ("FS a la fluencia", f"{r.fs_fluencia:.2f}"), ("FS a la rotura", f"{r.fs_rotura:.2f}")])
         veredicto(r.fs_fluencia >= fs_min, f"FS {r.fs_fluencia:.2f} {'≥' if r.fs_fluencia >= fs_min else '<'} {fs_min}: "
                   + ("diseño aceptable" if r.fs_fluencia >= fs_min else "reducir E o agregar cables"))
+        ver(dibujo3d.cables(e, lc), "v3_cables")
         st.caption(f"Cable: fluencia {cab['fluencia']} t, rotura {cab['rotura']} t. Block muerto = E²·Lc·γ (ec. 98).")
 
     with t2:
@@ -50,6 +53,8 @@ def render():
         veredicto(r2.fs_fluencia >= fs2, f"FS = {r2.fs_fluencia:.2f}")
         if it.lc_corona < it.ht:
             st.warning("El cable de la corona es más corto que la altura de perturbación: alargarlo.")
+        ver(dibujo3d.interseccion(span, it.lc_corona, it.lc_hastial, e2), "v3_inter",
+            "Se dibuja un cruce en cruz de 4 m de alto como referencia; el span es la diagonal entre esquinas.")
 
     with t3:
         cc = st.columns(2)

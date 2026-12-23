@@ -22,6 +22,17 @@ Necesita ese servidor encendido; no funciona sin conexión.
 
 El proyecto completo se guarda y se abre como un solo JSON desde Inicio. La malla vuelve a calcularse al entrar en su página.
 
+## Vistas 3D
+
+- **Superficie**: banco con cargas (Diseño), fallas y familias (Macizo), secuencia animada (Salida), energía y daño en volumen (Análisis),
+  bolo y corte de roca ornamental. Cada una se alterna con su vista 2D.
+- **Malla subterránea**: vista general con fallas, fallas en el frente, daño y rotura a lo largo del disparo.
+- **Sostenimiento**: labor, pernos, cimbras, arcos, madera, puntales, shotcrete, tajeo de Mathews, cables, intersección, cargas y eyección.
+- **Otros**: discontinuidades con la labor, chimenea slot, VPP según distancia y carga.
+
+Los volúmenes de energía y daño usan los mismos cálculos de los mapas 2D. Con más de 90 taladros se calcula el centro del frente.
+Clasificación, Macizo rocoso y mezcla de shotcrete no tienen 3D porque no definen una geometría.
+
 ## Criterios propios por validar (todos editables)
 
 | Criterio | Valor inicial | Origen |

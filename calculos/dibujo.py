@@ -32,6 +32,7 @@ class Sostenimiento:
     cimbra_esp: float | None = None
     arco_cm: float | None = None     # peralte del arco noruego
     arco_esp: float | None = None
+    arco_b_cm: float | None = None   # ancho del arco (solo para el 3D)
     madera_pulg: float | None = None
     madera_esp: float | None = None
     rf: float | None = None          # radio de la zona plástica (Martin)

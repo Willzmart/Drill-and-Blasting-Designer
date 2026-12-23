@@ -5,6 +5,8 @@ import streamlit as st
 from comun.macizo import o_ejemplo
 from calculos import cargas as c
 from calculos import mathews as mt
+from calculos import dibujo3d
+from vistas.dibujo import ver
 from vistas.comun import metric_row
 
 
@@ -49,6 +51,8 @@ def render():
     df = pd.DataFrame(filas).rename(columns={"superficie": "Superficie"})
     st.dataframe(df.round(2), hide_index=True, width="stretch")
 
+    ver(dibujo3d.tajeo(ancho, largo, alto, buz, filas), "v3_tajeo", "Rojo: el N más bajo de las cuatro superficies; verde: el más alto. "
+        "Es una comparación entre ellas, no un veredicto de estabilidad.")
     graf = alt.Chart(df).mark_circle(size=140).encode(
         x=alt.X("S:Q", scale=alt.Scale(type="log", domain=[1, 60]), title="Radio hidráulico S (m)"),
         y=alt.Y("N:Q", scale=alt.Scale(type="log", domain=[0.01, 1000]), title="Número de estabilidad N"),

@@ -1124,7 +1124,10 @@ with tabs[3]:
     si = c2.checkbox("Iniciación", True)
     st_ = c3.checkbox("Taco / retacado", True)
     zf = c4.multiselect("Zonas", res.zone_order, default=[], placeholder="Todas")
-    st.plotly_chart(viz.view_3d(res, system, primer, sh, si, st_, zf or None, ss.seq), width="stretch")
+    _f3 = viz.view_3d(res, system, primer, sh, si, st_, zf or None, ss.seq)
+    if labor == "Avance":
+        frente_ui.fallas_en_3d(_f3, res)
+    st.plotly_chart(_f3, width="stretch")
     st.plotly_chart(viz.hole_profiles(res, primer), width="stretch")
 
 # =============================================================================
@@ -1409,4 +1412,4 @@ if labor == "Avance":
     with tabs[7]:
         frente_ui.pestana_fallas(res, rock, emap, main_exp.energy, ajuste)
     with tabs[8]:
-        frente_ui.pestana_dano(res, rock)
+        frente_ui.pestana_dano(res, rock, emap, main_exp.energy)

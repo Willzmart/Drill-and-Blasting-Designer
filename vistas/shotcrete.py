@@ -2,6 +2,8 @@ import pandas as pd
 import streamlit as st
 
 from calculos import shotcrete as sh
+from calculos import dibujo3d
+from vistas.dibujo import ver
 from vistas.comun import metric_row, veredicto
 
 
@@ -64,3 +66,4 @@ def render():
         veredicto(m.cumple, m.estado)
         if dd >= e:
             st.warning("El peralte efectivo debe ser menor que el espesor.")
+        ver(dibujo3d.panel(e, dd, dal, int(n)), "v3_panel", "Un metro cuadrado de shotcrete; el vertical está a la misma escala.")

@@ -6,6 +6,8 @@ from comun import macizo
 from comun.macizo import o_ejemplo
 from comun.memoria import tabla
 from nucleo import dano
+from calculos import dibujo3d
+from vistas.dibujo import ver
 from vistas.comun import metric_row
 
 
@@ -92,6 +94,7 @@ def render():
                           "¿≤ Vcrit?": "✅" if vp <= vc * fac + 1e-6 else "❌"})
         st.dataframe(pd.DataFrame(filas), hide_index=True, width="stretch")
         ss.qmax = q
+        ver(dibujo3d.superficie_vpp(k, alfa, vc * fac, d, q), "v3_vpp", "La superficie se corta en 4 veces el límite.")
 
     with t4:
         st.caption("Calibra K y α de Holmberg–Persson con geófonos cerca de los taladros: PPV, carga lineal, longitud de la carga y "

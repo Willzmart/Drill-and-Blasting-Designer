@@ -9,7 +9,8 @@ import streamlit as st
 from comun import estructuras as es
 from comun import macizo as mz
 from core import energy as en
-from nucleo import dano, frente
+from nucleo import dano, frente, vistas3d
+from vistas.dibujo import ver as ver3d
 
 ss = st.session_state
 COL_F = ["#8a3ffc", "#d02670", "#005d5d", "#9f1853", "#002d9c", "#b28600"]
@@ -157,11 +158,11 @@ def pestana_fallas(res, rock, emap, e0, aj):
         H = res.holes.assign(_cambia=res.holes.id.isin(aj["tabla"]["Taladro"]) if aj is not None and len(aj["tabla"]) else False)
         L = float(H.L.max())
         c1, c2 = st.columns([1.6, 1])
-        ver = c1.radio("Mostrar", ["Posición de las fallas", "Energía que llega (kg/t)", "Energía perdida por las fallas (%)",
+        ver = c1.radio("Mostrar", ["Vista 3D", "Posición de las fallas", "Energía que llega (kg/t)", "Energía perdida por las fallas (%)",
                                    "PPV con las fallas (mm/s)"], horizontal=True, key="fr_ver")
         y = c2.slider("Profundidad desde el frente (m)", 0.0, round(L, 1), round(L * 0.6, 1), 0.1, key="fr_y")
         mapa = None
-        if ver != "Posición de las fallas":
+        if ver not in ("Vista 3D", "Posición de las fallas"):
             seg = _segmentos(res.holes, emap, e0)
             ol = np.array(res.view2d["outline"])
             xs, zs = np.linspace(ol[:, 0].min() - .6, ol[:, 0].max() + .6, 80), np.linspace(ol[:, 1].min() - .6, ol[:, 1].max() + .6, 80)
@@ -177,7 +178,10 @@ def pestana_fallas(res, rock, emap, e0, aj):
                     mapa = (xs, zs, (100 * (1 - V / np.maximum(V0, 1e-12))).reshape(Xg.shape), "%", "Purples", (0, 100))
                 else:
                     mapa = (xs, zs, V.reshape(Xg.shape), "kg/t", "YlOrRd", (0, float(np.percentile(V, 95))))
-        st.plotly_chart(_dibujo(res, F, H, y, mapa), width="stretch", key="fr_fig")
+        if ver == "Vista 3D":
+            ver3d(vistas3d.malla_con_fallas(res, F, m["rumbo"], set(aj["tabla"]["Taladro"]) if aj and len(aj["tabla"]) else set()), "fr_3d")
+        else:
+            st.plotly_chart(_dibujo(res, F, H, y, mapa), width="stretch", key="fr_fig")
         st.caption("La energía que pasa usa la tabla 17.2 del manual: una falla cerrada absorbe 10 %, una abierta menos de 0.5 mm 30 %, "
                    "una de 0.5 a 1 mm 60 % y una con panizo 90 %. La PPV baja con la raíz. Es una aproximación, no una simulación de onda.")
         if aj and len(aj["tabla"]):
@@ -222,7 +226,7 @@ def _cuele(res, F, rumbo):
         c2.button("Mover el cuele ahí", on_click=_mover, args=(x,), width="stretch")
 
 
-def pestana_dano(res, rock):
+def pestana_dano(res, rock, emap, e0):
     pf, M = ss["_perfil"], ss.malla
     st.caption("PPV de Holmberg–Persson medida hacia afuera del contorno. La zona que supera el umbral de rotura se toma como "
                "sobrerotura y agranda la sección que hay que sostener; la zona dañada define hasta dónde deben pasar los pernos.")
@@ -249,7 +253,14 @@ def pestana_dano(res, rock):
     f.update_xaxes(title="x (m)", constrain="domain")
     f.update_yaxes(title="z (m)", scaleanchor="x")
     f.update_layout(height=520, plot_bgcolor="white", margin=dict(l=10, r=10, t=20, b=10), legend=dict(orientation="h", y=-0.14))
-    st.plotly_chart(f, width="stretch", key="dn_fig")
+    if st.radio("Vista del daño", ["Vista 3D", "Sección"], horizontal=True, key="dn_ver") == "Vista 3D":
+        firma = (tuple(M["umbrales"]), mz.datos()["hp_k"], mz.datos()["hp_a"], repr(ol.tolist()),
+                 hash(tuple((r.X0, r.Z0, r.ux, r.uz, tuple(r.cargas)) for r in res.holes.itertuples())))
+        if ss.get("_dano3", (None,))[0] != firma:
+            ss["_dano3"] = (firma, vistas3d.dano3d(res, _segmentos(res.holes, emap, e0), M["umbrales"], mz.datos()["hp_k"], mz.datos()["hp_a"]))
+        ver3d(ss["_dano3"][1], "dn_3d")
+    else:
+        st.plotly_chart(f, width="stretch", key="dn_fig")
     if max(max(M["dano"].values()), max(M["rotura"].values())) >= pf["tope"] - 0.06:
         st.warning(f"El daño llega al límite del cálculo ({pf['tope']:.0f} m): revisa K, α y el umbral.")
     b, h = dano.seccion_excavada(M["ancho"], M["alto"], M["rotura"])
@@ -257,3 +268,10 @@ def pestana_dano(res, rock):
     st.page_link(ss._pags["labor"], label="Diseñar el sostenimiento con esta sección", icon=":material/arrow_forward:")
     st.caption("El umbral teórico es σt·Vp/E. En un caso publicado (mina Tala, roca foliada y ya deteriorada) hubo desprendimiento desde "
                "212 mm/s, el 14 % del teórico: con monitoreo propio, ajusta el factor. El efecto de las fallas no se descuenta aquí.")
+
+
+def fallas_en_3d(f, res):
+    """Agrega las fallas a la vista 3D general de la malla."""
+    if es.fallas():
+        ol = np.array(res.view2d["outline"], float)
+        vistas3d.agregar_fallas(f, es.fallas(), mz.datos()["rumbo"], *vistas3d._limites(ol, float(res.holes.L.max()), .6), op=.3)
