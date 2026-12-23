@@ -103,7 +103,7 @@ def render():
             if ss.get("fam_ejemplo") and fam:
                 st.warning("Las familias son las del mapeo de ejemplo.")
             Lv = st.slider("Tramo a mostrar (m)", 3.0, 30.0, max(8.0, min(30.0, max([f["y"] + 3 for f in F], default=8.0))), 1.0)
-            ver(vistas3d.estructuras(contorno(Sostenimiento(M["ancho"], M["alto"]), 30), F, fam, rumbo, Lv), "v3_estr",
+            ver(vistas3d.estructuras(contorno(Sostenimiento(M["ancho"], M["alto"], tipo=M.get("tipo"), radio=M.get("radio"), techo=M.get("techo")), 30), F, fam, rumbo, Lv), "v3_estr",
                 "Las fallas van en su posición; de cada familia se muestra un plano medio, repartido a lo largo de la labor.")
     if len(df) < 3:
         en3d([])

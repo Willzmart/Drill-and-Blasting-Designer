@@ -3,7 +3,9 @@ import math
 
 import numpy as np
 
-from calculos.dibujo import COLORES, Sostenimiento, _offset, _punto_en_perimetro, _r, _yc, contorno
+from calculos import cuadros as cq
+from calculos.dibujo import (COLORES, Sostenimiento, _offset, _punto_en_perimetro, _r, _semicircular, contorno, cuadro_de,
+                              techo_cargado)
 from nucleo import escena as E
 
 EJES = ("x (m)", "Avance (m)", "Altura (m)")
@@ -33,14 +35,40 @@ def _anclajes(s, esp, avance, tresbolillo):
     return o
 
 
+def _cuadros(f, c, ys, L, nombre):
+    """Las mismas piezas de la sección transversal; el encribado y el encostillado corren entre cuadros."""
+    p, b, t = cq.piezas(c), c.d / math.cos(math.radians(c.angulo)), math.tan(math.radians(c.angulo))
+    h = 0 if c.solera else c.patilla
+    ejes = [[(s * (c.wp - b / 2 + h * t), y, -h), (s * (c.ws - b / 2), y, c.zp)] for y in ys for s in (-1, 1) if s != c.cojo]
+    if c.solera:
+        ejes += [[(-c.wp, y, -c.d / 2), (c.wp, y, -c.d / 2)] for y in ys]
+    x0, x1 = p["sombrero"][0][0], p["sombrero"][1][0]
+    E.vigas(f, ejes + [[(x0, y, c.zp + c.d / 2), (x1, y, c.zp + c.d / 2)] for y in ys], c.d, c.d, COLORES["madera"], nombre, 12)
+
+    def cajas(lista):
+        for q in lista:
+            x, z = [u for u, _ in q], [v for _, v in q]
+            yield min(x), max(x), sum(z) / len(z), max(z) - min(z)
+    if p["topes"]:
+        E.vigas(f, [[(a, y, z), (e, y, z)] for a, e, z, _ in cajas(p["topes"]) for y in ys], .15, .15, "#d9794a", "Topes")
+    if len(ys) > 1:
+        z = c.zp + c.d / 2
+        E.vigas(f, [[(s * (c.ws - c.d / 2), ys[0], z), (s * (c.ws - c.d / 2), ys[-1], z)] for s in (-1, 1)], .127, .127, "#b5793f", "Tirantes", 8)
+    if p["costillas"]:
+        E.vigas(f, [[((a + e) / 2, 0, z), ((a + e) / 2, L, z)] for a, e, z, _ in cajas(p["costillas"])], .115, .05, "#caa06a", "Encostillado")
+    enc = [[(x, 0, z), (x, L, z)] for x, z in p["rollizos"]] + [[(a, y, z), (e, y, z)] for a, e, z, _ in cajas(p["travesanos"]) for y in ys]
+    if enc:
+        E.vigas(f, enc, p["dr"], p["dr"], "#d9b98c", "Encribado", 6)
+
+
 def labor(s: Sostenimiento, avance=6.0, tresbolillo=True, alto=580):
     f = E.nueva(alto, *EJES, ojo=(1.15, -1.9, .75), id="labor")
     C, ys = contorno(s, 36), (0.0, avance)
     E.franja(f, _sec(C, 0), _sec(C, avance), "#b9ada0", .30 if not s.shotcrete_cm else .12, "Contorno excavado")
     for y in ys:
         E.linea(f, _sec(C, y), COLORES["contorno"], 4)
-    r, yc = _r(s), _yc(s)
-    E.poligono(f, [(-r, 0, 0), (r, 0, 0), (r, avance, 0), (-r, avance, 0)], "#cfc7bb", .5)
+    r, rp = _r(s), C[-1][0]
+    E.poligono(f, [(-rp, 0, 0), (rp, 0, 0), (rp, avance, 0), (-rp, avance, 0)], "#cfc7bb", .5)
     if s.shotcrete_cm:
         e = s.shotcrete_cm / 100
         I = _offset(s, e, n_arco=36)
@@ -49,7 +77,8 @@ def labor(s: Sostenimiento, avance=6.0, tresbolillo=True, alto=580):
             E.franja(f, _sec(C, y), _sec(I, y), "#6d7276", .9)
     if s.h_carga and s.h_carga > 0:
         t = s.alto + s.h_carga
-        B = [q for q in C[1:-1]]
+        B = techo_cargado(s) if s.tipo else C[1:-1]
+        yc = B[0][1]
         E.franja(f, _sec([(x, t) for x, _ in B], 0), _sec([(x, t) for x, _ in B], avance), "#c0392b", .18, f"Roca cargada (h = {s.h_carga:.2f} m)")
         for y in ys:
             E.franja(f, _sec(B, y), _sec([(x, t) for x, _ in B], y), "#c0392b", .18)
@@ -66,14 +95,12 @@ def labor(s: Sostenimiento, avance=6.0, tresbolillo=True, alto=580):
         P = _offset(s, e0 + h / 2, n_arco=30)
         E.vigas(f, [_sec(P, y) for y in _anillos(avance, s.arco_esp or 1)], b, h, "#d68910", f"Arcos {s.arco_b_cm or 28:.0f} × {s.arco_cm:.0f} cm @ {s.arco_esp or 1:.2f} m")
     if s.cimbra:
-        P = _offset(s, e0 + .08, n_arco=30)
+        P = _offset(_semicircular(s), e0 + .08, n_arco=30)
         E.vigas(f, [_sec(P, y) for y in _anillos(avance, s.cimbra_esp or 1)], .13, .13, COLORES["cimbra"], f"Cimbras {s.cimbra} @ {s.cimbra_esp or 1:.2f} m")
     if s.madera_pulg:
-        d = s.madera_pulg * .0254
-        xp, zc = r - .05 - d / 2, min(yc + r * .55, s.alto - d)
-        a = _anillos(avance, s.madera_esp or 1)
-        E.vigas(f, [[(x, y, 0), (x, y, zc)] for y in a for x in (-xp, xp)] + [[(-xp - d / 2, y, zc + d / 2), (xp + d / 2, y, zc + d / 2)] for y in a],
-                d, d, COLORES["madera"], f'Cuadros de madera Ø {s.madera_pulg:.0f}" @ {s.madera_esp or 1:.2f} m', 12)
+        c = cuadro_de(s)
+        if c:
+            _cuadros(f, c, _anillos(avance, s.madera_esp or 1), avance, f'Cuadros de madera Ø {s.madera_pulg:.0f}" @ {s.madera_esp or 1:.2f} m')
     for L, esp, col, nom, an in ((s.pernos_long, s.pernos_esp, COLORES["perno"], s.pernos_nombre, 6), (s.cables_long, s.cables_esp, COLORES["cable"], "Cables", 4)):
         if L and esp:
             A = _anclajes(s, esp, avance, tresbolillo)
@@ -92,6 +119,21 @@ def cuadros(ancho, alto, esp, pulg, h_carga, n=4):
     E.vigas(f, [[(u, 0, z + .025), (u, L, z + .025)] for u in np.linspace(-x, x, 7)], .15, .05, "#d1b48c", "Encostillado (ilustrativo)")
     E.caja(f, (-x, 0, z + .05), (x, L, z + .05 + h_carga), "#c0392b", .16, f"Roca cargada (h = {h_carga:.2f} m)", "#c0392b")
     E.poligono(f, [(-x - d, 0, 0), (x + d, 0, 0), (x + d, L, 0), (-x - d, L, 0)], "#cfc7bb", .6)
+    return f
+
+
+def chimenea(s, lado, tramos=3):
+    """Cuadros de chimenea superpuestos."""
+    f, d = E.nueva(560, "Ancho (m)", "Fondo (m)", "Cota (m)", (1.5, -1.9, .7), id="chimenea"), lado / 100
+    xs = np.cumsum([0.0, 1.00 + d] + ([1.20 + d] if s.doble else []))
+    fy, H = 1.30 + d, tramos * s.paso
+    E.vigas(f, [[(x, y, 0), (x, y, H)] for x in xs for y in (0, fy)], d, d, COLORES["madera"], "Postes")
+    z = [k * s.paso for k in range(tramos + 1)]
+    E.vigas(f, [[(x, 0, v), (x, fy, v)] for x in xs for v in z], d, d, "#a9713d", "Sombreros")
+    E.vigas(f, [[(a, y, v), (b, y, v)] for a, b in zip(xs, xs[1:]) for y in (0, fy) for v in z], d, d, "#caa06a", "Tirantes")
+    A, F = s.seccion
+    x0, y0 = xs[-1] / 2 - A / 2, fy / 2 - F / 2
+    E.caja(f, (x0, y0, 0), (x0 + A, y0 + F, H), "#b9ada0", .12, "Sección excavada", "#8a7f73")
     return f
 
 

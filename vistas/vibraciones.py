@@ -6,6 +6,7 @@ from comun import macizo
 from comun.macizo import o_ejemplo
 from comun.memoria import tabla
 from nucleo import dano
+from nucleo import evidencia as ev
 from calculos import dibujo3d
 from vistas.dibujo import ver
 from vistas.comun import metric_row
@@ -75,6 +76,19 @@ def render():
                 st.caption("Vale dentro del rango de distancias medido. A menos de unos 3 m la distancia escalada deja de servir: usa «Campo cercano».")
         else:
             st.info("Se necesitan al menos 3 registros.")
+        with st.expander("Ley publicada para abanicos en tajeo, si todavía no tienes registros"):
+            L = ev.LEY_ABANICO
+            st.write(f"VPP = {L['K']} · (R/√Q)^(−{L['beta']}), con 17 voladuras en la mina Rampura Agucha (mineral con σci de 35 MPa, taladros de 102 mm).")
+            cc = st.columns(2)
+            ra = cc[0].number_input("Distancia R (m)", 1.0, 500.0, 40.0, key="ab_r")
+            qa = cc[1].number_input("Carga por retardo Q (kg)", 0.1, 1000.0, 50.0, key="ab_q")
+            st.metric("VPP estimada (mm/s)", f"{L['K'] * (ra / qa ** .5) ** -L['beta']:.1f}")
+            if not (L["rmin"] <= ra <= L["rmax"] and L["qmin"] <= qa <= L["qmax"]):
+                st.warning(f"Fuera de lo medido: {L['rmin']:.0f} a {L['rmax']:.0f} m y {L['qmin']:.0f} a {L['qmax']:.0f} kg por retardo.")
+            st.caption("Vishwakarma y otros (ISEE). Es de otra mina: reemplázala con tus mediciones.")
+            if st.button("Usar en la malla como referencia", width="stretch"):
+                ss.devine = dict(K=L["K"], beta=L["beta"])
+                st.toast("Ley enviada al secuenciamiento")
 
     with t3:
         cc = st.columns(3)

@@ -323,7 +323,7 @@ def pestana_juntas(labor, res):
         else:
             st.button("Aplicar a la malla", on_click=_aplicar, args=(k,), type="primary", key="jo_ap")
     st.caption("El efecto del ángulo viene de Worsey (1981), que es precorte en taludes y no da factores. 0.90, 0.80 y 0.70 son una propuesta mía, y usarlos en esta labor es una "
-               "extrapolación: ajústalos con tus disparos. El RMR y el RQD ya entran en la constante de roca, así que la cantidad de juntas no se cuenta dos veces.")
+               "extrapolación: ajústalos con tus disparos. Singh (2000) confirma los umbrales (perjudica por debajo de 60° y con menos de 15° el contorno controlado casi no mejora), pero tampoco publica factores. El RMR y el RQD ya entran en la constante de roca, así que la cantidad de juntas no se cuenta dos veces.")
 
 
 # ------------------------------------------------------------------ fallas en la malla

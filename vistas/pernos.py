@@ -3,6 +3,8 @@ import streamlit as st
 
 from calculos import cargas as c
 from calculos import pernos as p
+from comun.macizo import datos, definido
+from nucleo import evidencia as ev
 from calculos.dibujo import Sostenimiento
 from vistas import dibujo
 from vistas.comun import metric_row, num
@@ -63,7 +65,29 @@ def render():
         metric_row([("Área de acero (cm²)", f"{rf_.area:.2f}"),
                     ("Capacidad (t)", f"{rf_.capacidad_kg / 1000:.2f}"),
                     ("t por cm² de acero", f"{rf_.capacidad_por_cm2:.2f}")])
-        st.caption("La capacidad depende del área de acero, no de la longitud del perno.")
+        st.caption("Es la capacidad del acero. Si la adherencia da menos, manda la adherencia.")
+        with st.expander("Adherencia medida en ensayos de arranque", expanded=True):
+            ca = st.columns(2)
+            ta = ca[0].selectbox("Perno ensayado", ev.TIPOS_ADH, index=1)
+            ra = ca[1].number_input("RMR de la roca", 5, 100, int(datos()["rmr"]) if definido() else 45)
+            la = ca[0].number_input("Longitud anclada fuera de la zona suelta (m)", 0.1, 6.0, 1.5, 0.1)
+            gi = ca[1].selectbox("Giro del perno al instalarlo", list(ev.GIRO))
+            tm, nota = ev.adherencia(ta, ra)
+            if tm is None:
+                st.warning("Sin valor: " + nota + ". Haz ensayos de arranque.")
+            else:
+                adh = tm * la * ev.GIRO[gi]
+                metric_row([("Adherencia (t/m)", f"{tm:.2f}"), ("Por adherencia (t)", f"{adh:.2f}"), ("Capacidad que manda (t)", f"{min(adh, rf_.capacidad_kg / 1000):.2f}")])
+                st.caption(nota + ". El giro sale de 211 pernos de 2.4 m: 11.06 t sin giro, 7.87 t con más de 90° y 6.24 t con más de 180°.")
+                if adh < rf_.capacidad_kg / 1000:
+                    st.info("La adherencia controla: el perno deslizaría antes de que el acero fluya.")
+                if st.button("Usar la capacidad que manda en el diseño de malla", width="stretch", key="u3"):
+                    ss.capacidad_t = min(adh, rf_.capacidad_kg / 1000)
+                    st.toast(f"Capacidad = {ss.capacidad_t:.2f} t")
+            st.caption("Son valores de otras minas para empezar. Los reemplazan tus ensayos: 90 % de los pernos debe alcanzar el valor de diseño.")
+        with st.expander("Capacidad de bolsa de las mallas metálicas"):
+            st.dataframe(pd.DataFrame([{"Malla": k, "Bolsa (t)": x} for k, x in ev.BOLSA.items()]), hide_index=True, width="stretch")
+            st.caption("Pakalnis y otros (2007), tabla 3.")
         with st.expander("Fuerza de fricción (Hakansson y Li, 1997)"):
             fc_ = st.columns(2)
             lf = fc_[0].number_input("Longitud efectiva (m)", 0.5, 6.0, 2.0)

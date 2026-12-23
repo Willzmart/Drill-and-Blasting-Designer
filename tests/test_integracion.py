@@ -4,6 +4,7 @@ import dataclasses
 import math
 
 import numpy as np
+import pandas as pd
 import pytest
 from util import RAIZ, abrir, por_etiqueta
 
@@ -108,7 +109,7 @@ def _con_falla(at, **kw):
     return abrir("malla", at)
 
 
-@pytest.mark.parametrize("p", ["inicio", "macizo", "clasif", "disc", "malla", "vib", "tl", "labor", "superficie", "vibsup", "taludes", "cargas", "pernos", "cimbras",
+@pytest.mark.parametrize("p", ["inicio", "macizo", "clasif", "luz", "disc", "malla", "vib", "tl", "labor", "superficie", "vibsup", "taludes", "cargas", "pernos", "cimbras",
                                "shotcrete", "madera", "altos", "mathews", "cable", "arcos"])
 def test_cada_pagina_abre(p):
     at = abrir(p)
@@ -693,3 +694,55 @@ def test_costo_por_tramos(malla):
         assert a == pytest.approx(b, rel=.02), metodo                       # no depende de la altura de la chimenea
     a, b = (run_slot(rock, make_explosive("ANFO (granel)", '1 1/4" x 12"'), SlotOptions(L=L, blast="Por tramos")).summary for L in (12, 24))
     assert a["Perforación específica (m/m³)"] == pytest.approx(b["Perforación específica (m/m³)"], rel=.1)
+
+
+# ---------------------------------------------------------------- reglas de publicaciones
+from nucleo import evidencia as ev                                                                                      # noqa: E402
+
+
+def test_curvas_publicadas():
+    assert ev.luz(60)[0] == pytest.approx(9.1) and ev.zona_luz(20, 2) == "inestable" and ev.zona_luz(60, 12) == "potencialmente inestable"
+    assert all(ev.luz(r)[0] <= ev.luz(r)[1] for r in range(5, 96))
+    # casos de la fig. 9 del paper: (RH, N') y la clase del polígono donde se dibujan
+    assert ev.dilucion(90, 10) == "< 5 %" and ev.dilucion(6, 11) == "10 a 15 %" and ev.dilucion(.65, 8.2) == "> 20 %"
+    for c, _, _ in ev.DILUCION:
+        assert ev.dilucion(8.0, .999 * ev.rh_para(8.0, c)) == c or c == "15 a 20 %"
+    assert ev.factor_c_potvin(0) == 2 and ev.factor_c_potvin(90) == pytest.approx(8) and ev.factor_b_potvin(180) == .3
+    assert ev.burden_rustan(102)[1] == pytest.approx(2.80, abs=.01)
+    assert ev.adherencia("Split Set 46 mm", 50)[0] == 2.6 and ev.adherencia("Split Set 46 mm", 20)[0] is None and ev.adherencia("Inflable tipo Swellex", 44)[0] == 1.49
+    L = ev.LEY_ABANICO                                                     # el paper da 2668.2 mm/s a 5.5 m con 203 kg por retardo
+    assert L["K"] * (5.5 / 203 ** .5) ** -L["beta"] == pytest.approx(2668.2, rel=.06)
+
+
+def test_contraste_de_mallas(malla):
+    rock, res, *_ = malla
+    M = dict(rmr=28, rqd=45, ucs=35.0)
+    # junta con rumbo paralelo al avance (norte) que buza al oeste: sale a la labor en el hastial derecho
+    f = [dict(nombre="J1", n=9, espaciamiento=.2, dip=70, dipdir=270, phi=30, abertura=4.0)]
+    F = {r["Tema"]: r for r in ev.revisar(res, "Avance", M, f, 0.0)}
+    assert F["J1 buza hacia la labor en el hastial derecho"] and F["Juntas por espaciamiento del contorno"]["Estado"] == "Revisar"
+    assert F["Abertura de J1"]["Estado"] == "Revisar" and F["RQD y daño por voladura"]["Estado"] == "Revisar"
+    ex = make_explosive("ANFO (granel)", '1 1/4" x 12"')
+    s = run_slot(rock, ex, SlotOptions())
+    G = {r["Tema"]: r for r in ev.revisar(s, "Producción", disparo=(12.0, True, 4.0))}
+    assert G["Alivio para romper la chimenea ciega de una vez"]["Estado"] == "Revisar" and "CVR" in " ".join(G)
+    # CVR a mano: un vacío de 200 mm y un taladro de 100 mm a 300 mm entre centros
+    R, h = pd.DataFrame([dict(X0=0., Y0=0., d_mm=200.)]), pd.Series(dict(X0=.3, Y0=0., d_mm=100.))
+    a, b, d = .1, .05, .3
+    t = math.asin((a - b) / d)
+    hull = 2 * (.5 * (a + b) * d * math.cos(t)) + a * a * (math.pi / 2 + t) + b * b * (math.pi / 2 - t)
+    v = math.pi * (a * a + b * b)
+    assert ev.cvr(R, h) == pytest.approx(100 * v / (hull - v), rel=.02)
+
+
+def test_pantallas_con_publicaciones():
+    at = abrir("malla")
+    assert not at.exception and any("otros. Solo informa" in c.value for c in at.caption)
+    abrir("mathews", at)
+    assert not at.exception and any("Dilución esperada" in d.value.columns for d in at.dataframe)
+    abrir("pernos", at)
+    at.button(key="u3").click().run()
+    assert not at.exception and at.session_state["capacidad_t"] == pytest.approx(2.6 * 1.5 if at.number_input else 0, rel=.01)
+    abrir("vib", at)
+    next(b for b in at.button if b.label == "Usar en la malla como referencia").click().run()
+    assert at.session_state["devine"]["K"] == 623.87

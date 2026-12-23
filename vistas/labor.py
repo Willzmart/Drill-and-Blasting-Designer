@@ -8,7 +8,9 @@ from calculos import cimbras as ci
 from calculos import pernos as p
 from calculos.dibujo import Sostenimiento
 from calculos.labor import CRITERIOS, DatosLabor, disenar_labor
-from comun import macizo
+from comun import macizo, madera_ui, seccion_ui
+from calculos import cuadros as cq
+from calculos import madera_practica as mp
 from nucleo.dano import seccion_excavada
 from vistas import dibujo
 from vistas.comun import metric_row
@@ -27,15 +29,17 @@ def _formulario() -> DatosLabor:
             st.caption("Si antes diseñas la malla en «Malla y voladura», la sección y la zona dañada llegan solas.")
         cc = st.columns(3)
         if origen == "Escribir a mano":
-            d.ancho = cc[0].number_input("Ancho (m)", 1.0, 20.0, 4.0, 0.1)
-            d.alto = cc[1].number_input("Alto (m)", 1.0, 20.0, 4.0, 0.1)
+            sec = seccion_ui.elegir("lab_")
         elif origen == "De proyecto":
-            d.ancho, d.alto = M["ancho"], M["alto"]
+            sec = seccion_ui.de_malla(M)
         else:
             med = cc[0].number_input("Sobrerotura medida (m; 0 = solo la estimada)", 0.0, 2.0, 0.0, 0.05,
                                      help="Por lado. Se usa la mayor entre la medida y la estimada con la voladura.")
-            d.ancho, d.alto = seccion_excavada(M["ancho"], M["alto"], M["rotura"], med)
+            sec = seccion_ui.ampliar(seccion_ui.de_malla(M), *seccion_excavada(M["ancho"], M["alto"], M["rotura"], med))
+        for k, v in sec.items():
+            setattr(d, k, v)
         if origen != "Escribir a mano":
+            st.caption(f"Tipo de galería: {d.tipo}.")
             cc[1].metric("Ancho × alto (m)", f"{d.ancho:.2f} × {d.alto:.2f}")
             dn = max(M["dano"][z] for z in ("Techo", "Hastial derecho", "Hastial izquierdo"))
             if st.toggle(f"Anclar los pernos fuera de la zona dañada ({dn:.2f} m)", value=True):
@@ -67,13 +71,20 @@ def _formulario() -> DatosLabor:
         d.fc_shotcrete = cc[1].number_input("f'c shotcrete (kg/cm²)", 100.0, 600.0, 210.0, 10.0)
         d.espesor_shotcrete_cm = cc[0].number_input("Espesor shotcrete (cm)", 3.0, 30.0, 7.62, 0.5)
         d.espaciamiento_arcos = cc[1].number_input("Espaciamiento arcos noruegos (m)", 0.3, 3.0, 1.0, 0.1)
+        st.markdown("**Cuadros de madera**")
+        cc = st.columns(2)
+        d.tipo_cuadro = cc[0].selectbox("Forma del cuadro", cq.MODOS, help="Automático elige el de mayor sección libre.")
+        madera_ui.campos(cc, d)
+        st.caption(mp.aviso_espaciamiento(d.rmr, d.espaciamiento_cuadros))
+        d.galibo = (cc[0].number_input("Ancho del equipo con holgura (m; 0 = no revisar)", 0.0, 6.0, 0.0, 0.1),
+                    cc[1].number_input("Alto del equipo con holgura (m; 0 = no revisar)", 0.0, 6.0, 0.0, 0.1))
     return d
 
 
 def _reporte(d: DatosLabor, r) -> str:
     lin = [f"# Diseño de sostenimiento - {d.nombre}", f"Fecha: {date.today():%d/%m/%Y}", "",
            "## Datos",
-           f"- Sección {d.ancho:.2f} × {d.alto:.2f} m, longitud {d.longitud:.0f} m, profundidad {d.profundidad:.0f} m",
+           f"- Sección {d.tipo.split(' (')[0].lower()} {d.ancho:.2f} × {d.alto:.2f} m, longitud {d.longitud:.0f} m, profundidad {d.profundidad:.0f} m",
            f"- γ = {d.gamma_t} t/m³, K = {d.k}, RMR = {d.rmr}, Q = {r.q:.2f}, σci = {d.sigma_ci} MPa", "",
            "## Tensiones",
            f"- σv = {r.sigma_v:.2f} MPa, σ1 = {r.sigma_1:.2f} MPa ({r.direccion_s1}), σ2 = {r.sigma_2:.2f} MPa",
@@ -141,7 +152,7 @@ def render():
         desde = c1.number_input("Pernos desde el piso (m)", 0.0, 3.0, 1.0, 0.1)
         ver_carga = c2.toggle("Mostrar roca cargada", value=True)
         ver_martin = c3.toggle("Mostrar zona plástica", value=True)
-        s = Sostenimiento(d.ancho, d.alto, pernos_desde_piso=desde, titulo=d.nombre,
+        s = Sostenimiento(d.ancho, d.alto, tipo=d.tipo, radio=d.radio, techo=d.techo, pernos_desde_piso=desde, titulo=d.nombre,
                           h_carga=r.h_carga if ver_carga else None,
                           rf=r.martin.rf if ver_martin else None, a_eq=r.martin.a)
         for o in viables:

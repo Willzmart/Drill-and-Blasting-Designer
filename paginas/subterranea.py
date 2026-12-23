@@ -38,7 +38,7 @@ from core.vein import HW_SIDES, SEL_ORDERS, VeinOptions, apply_selective, apply_
 from core.produccion import CE0_TABLE, CRITERIA, DEFAULTS, FAN_STEMMING, PROD_METHODS, ProdOptions, run_produccion
 from core.sections import GALLERY_TYPES, PRESETS, VERTICAL_TYPES, build_section, build_vertical_section
 from comun import macizo as mz
-from comun import frente_ui, juntas_ui, labor_ui
+from comun import evidencia_ui, frente_ui, juntas_ui, labor_ui
 from core.vertical import CHIMENEA_METHODS, PIQUE_METHODS, VerticalOptions, run_vertical
 
 ASSETS = Path(__file__).parents[1] / "assets"
@@ -207,6 +207,7 @@ def slot_sidebar():
             so.slot_w = c2.number_input("Ancho del slot (m)", 2.0, 10.0, 4.0, 0.5, key="sl_sw2")
             so.SB = st.slider("S/B del ensanche", 1.0, 1.2, 1.1, 0.05, key="sl_sb")
     r = run_slot(rock, sx, so, cost)
+    ss["_slot_op"] = so
     r = labor_ui.disenar("Producción", r, lambda **k: run_slot(rock, sx, dataclasses.replace(so, **k), cost), so, r.frag["min_dim"] / 3)
     params = [("Método", SLOT_METHOD), ("Sección", f"{so.kind} {so.a:.2f} × {so.b:.2f} m"), ("Longitud", f"{so.L:.1f} m"),
               ("Perforación", so.direction), ("Inclinación", f"{so.dip_deg:.0f}°"), ("Cuele", so.cut),
@@ -365,6 +366,7 @@ res = None
 err = None
 method = None
 ajuste = None
+slot_op = None
 try:
     if labor == "Avance":
         res, main_exp, used_exps, pdf_params, key, _sec = avance_sidebar()
@@ -795,6 +797,7 @@ try:
             if ov[1]:
                 po.SB = ov[1]
             res = run_produccion(rock, pexp, po, cost)
+            slot_op = po.slot
             res = labor_ui.disenar(labor, res, lambda **k: run_produccion(rock, pexp, dataclasses.replace(po, **k), cost), po)
             main_exp = pexp
             used_exps = [pexp] + ([po.exc] if po.exc else [])
@@ -891,7 +894,8 @@ if ss.overrides.get(key, (None, None))[0]:
     st.info(f"Burden impuesto por la optimización de P80: B = {ss.overrides[key][0]:.2f} m "
             f"(S/B = {ss.overrides[key][1] or 1.25:.2f}). Puede restablecerlo en la pestaña de fragmentación.")
 if labor == "Avance":
-    ss.malla = dict(ancho=float(res.view2d["dims"][0]), alto=float(res.view2d["dims"][1]), avance=float(S[adv_key]),
+    ss.malla = dict(tipo=_sec.kind, radio=_sec.radius or None, techo=_sec.top_width if _sec.kind.startswith("Trapezoidal") else None,
+                    ancho=float(res.view2d["dims"][0]), alto=float(res.view2d["dims"][1]), avance=float(S[adv_key]),
                     kg=float(S["Explosivo total (kg)"]), taladros=len(H), fc=float(S["Factor de carga (kg/m³)"]),
                     metodo=res.metodo) | frente_ui.calcular_dano(res, rock, {e.label(): e.energy for e in used_exps},
                                                                  main_exp.energy)
@@ -904,8 +908,8 @@ else:
     labor_ui.anuncio(labor, res)
 _nom = ["Memoria de cálculo", "Fragmentación (P80)", "Vista 2D", "Vista 3D y carguío", "Energía", "Secuenciamiento",
         "Resumen y exportación", "Fallas en el frente" if frontal else "Fallas", "Juntas en la malla"] + \
-    (["Daño y sostenimiento"] if labor == "Avance" else [])
-_ord = [0, 2, 8, 7, 9, 1, 3, 4, 5, 6] if labor == "Avance" else [0, 2, 8, 7, 1, 3, 4, 5, 6]      # orden en pantalla
+    (["Daño y sostenimiento"] if labor == "Avance" else []) + ["Contraste con publicaciones"]
+_ord = [0, 2, 8, 7, 9, 1, 3, 4, 5, 10, 6] if labor == "Avance" else [0, 2, 8, 7, 1, 3, 4, 5, 9, 6]      # orden en pantalla
 _t = dict(zip(_ord, st.tabs([_nom[i] for i in _ord])))
 tabs = [_t[i] for i in range(len(_nom))]
 emap = {e.label(): e.energy for e in used_exps}
@@ -1447,3 +1451,5 @@ with tabs[8]:
 if labor == "Avance":
     with tabs[9]:
         frente_ui.pestana_dano(res, rock, emap, main_exp.energy)
+with tabs[-1]:
+    evidencia_ui.pestana(res, labor, frontal, None if frontal else labor_ui.marco(res, labor_ui.clave(labor, res)), slot_op)

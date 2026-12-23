@@ -170,5 +170,5 @@ def pestana(res, rock, emap, e0):
         else:
             st.button("Aplicar a la malla", on_click=_aplicar, type="primary", key="jt_ap")
     st.caption("El ángulo sale de Worsey (1981): la sobrerotura crece cuando la junta se acerca a la línea del contorno, y mucho por debajo de 20°. Esa tesis es de precorte en "
-               "taludes y no da factores: 0.90, 0.80 y 0.70 (menos de 60°, 45° y 20°) son una propuesta mía que debes ajustar con tus disparos. El RMR y el RQD ya entran en la "
+               "taludes y no da factores: 0.90, 0.80 y 0.70 (menos de 60°, 45° y 20°) son una propuesta mía que debes ajustar con tus disparos. Singh (2000) confirma los umbrales (perjudica por debajo de 60° y con menos de 15° el contorno controlado casi no mejora), pero tampoco publica factores. El RMR y el RQD ya entran en la "
                "constante de roca, así que la cantidad de juntas no se cuenta dos veces.")

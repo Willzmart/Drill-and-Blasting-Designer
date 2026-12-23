@@ -6,6 +6,7 @@ from comun.macizo import o_ejemplo
 from calculos import cargas as c
 from calculos import mathews as mt
 from calculos import dibujo3d
+from nucleo import evidencia as ev
 from vistas.dibujo import ver
 from vistas.comun import metric_row
 
@@ -63,6 +64,28 @@ def render():
             "La app no incluye esas curvas porque el libro no publica sus ecuaciones.")
     st.caption("A: lineal entre σc/σ1 = 2 (0.1) y 10 (1.0). B: curva digitalizada (0°→0.5, 20°→0.2, 90°→1.0). "
                "C = 8 − 7·cos(buzamiento).")
+    st.subheader("4 · Dilución esperada")
+    st.caption("Gráfico de Suorineni y otros (2016), 226 casos de tajeos abiertos en Australia más una segunda mina. Usa N′ con los factores de Potvin (B y C distintos a los "
+               "de arriba), por eso no coincide con N.")
+    cc = st.columns(2)
+    ff = cc[0].number_input("Factor de falla F para las cajas", 0.01, 1.0, 1.0, 0.05,
+                            help="Suorineni (1998). 1 = sin falla cerca. El paper no trae la tabla para calcularlo; no funciona para fallas en la corona.")
+    obj = cc[1].selectbox("Dilución que aceptas", [d[0] for d in ev.DILUCION], index=1)
+    ang = {"Corona": bj, "Caja techo": 180 - buz - bj, "Caja piso": buz - bj, "Laterales": 90 - bj}
+    dip = {"Corona": 0.0, "Caja techo": buz, "Caja piso": 90.0, "Laterales": 90.0}
+    dl = []
+    for f in filas:
+        n = f["superficie"]
+        np_ = q * f["A"] * ev.factor_b_potvin(ang[n]) * ev.factor_c_potvin(dip[n]) * (ff if n.startswith("Caja") else 1.0)
+        dl.append({"Superficie": n, "N′": np_, "Radio hidráulico (m)": f["S"], "Dilución esperada": ev.dilucion(np_, f["S"]), f"Radio máximo para {obj} (m)": "más de 16" if (r := ev.rh_para(np_, obj)) > 16 else f"{r:.1f}"})
+    st.dataframe(pd.DataFrame(dl).round(2), hide_index=True, width="stretch")
+    if any(not (2 <= d["Radio hidráulico (m)"] <= 16 and .1 <= d["N′"] <= 100) for d in dl):
+        st.warning("Alguna superficie sale del rango con datos (radio de 2 a 16 m, N′ de 0.1 a 100): ese resultado es extrapolado.")
+    if q < 1:
+        st.info("Q′ menor de 1: en 45 casos de roca mala de Nevada el desprendimiento equivalente (ELOS) quedó por debajo de 1 m cuando el radio hidráulico era menor de 3.5 m "
+                "(Pakalnis y otros, 2007).")
+    st.caption("Los límites entre clases se leyeron de la figura; los autores aún los consideran preliminares, y hay casos de cada clase a ambos lados. "
+               "La dilución es de cada pared, no la del tajeo completo.")
     corona = next(f for f in filas if f["superficie"] == "Corona")
     if st.button("Enviar N y S de la corona al cable bolting", width="stretch"):
         ss.mathews_corona = (corona["N"], corona["S"])

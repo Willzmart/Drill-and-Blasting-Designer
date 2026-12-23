@@ -13,7 +13,8 @@ from dataclasses import dataclass, field
 from . import cargas as c
 from . import arcos_noruegos as an
 from . import cimbras as ci
-from . import madera as md
+from . import cuadros as cq
+from . import madera_practica as mp
 from . import pernos as p
 from . import shotcrete as sh
 
@@ -23,6 +24,9 @@ class DatosLabor:
     nombre: str = "Labor"
     ancho: float = 4.0          # m
     alto: float = 4.0           # m
+    tipo: str = cq.GALLERY_TYPES[1]  # tipo de galería, el de las mallas de voladura
+    radio: float | None = None  # m, solo baúl
+    techo: float | None = None  # m, solo trapezoidal
     longitud: float = 100.0     # m
     profundidad: float = 500.0  # m
     gamma_t: float = 2.7        # t/m3
@@ -45,6 +49,19 @@ class DatosLabor:
     espaciamiento_cuadros: float = 1.0
     sigma_madera: float = 280.0
     tau_madera: float = 30.0
+    sigma_c_madera: float | None = None     # compresión paralela; None = la de flexión (libro)
+    sigma_perp_madera: float | None = None  # solo para avisar del aplastamiento
+    tipo_cuadro: str = cq.MODOS[0]
+    ensamble: str | None = None             # ensambles.TIPOS; None = solo el corte del libro
+    solera: bool = False
+    cojo: int = 0
+    holgura_madera: float = 0.05            # m, bloqueo contra la roca
+    galibo: tuple = (0.0, 0.0)              # ancho y alto del equipo, m
+    k_hastial: float | None = None          # σh/σv sobre los postes; None = Sheorey con RMR y profundidad
+    metodo_poste: str = cq.METODOS[0]
+    apoyo_encribado: str = cq.APOYOS[0]
+    angulo_max: float = cq.ANG_MAX
+    patilla: float = 0.30
     # arcos noruegos
     espaciamiento_arcos: float = 1.0
     # shotcrete
@@ -88,6 +105,8 @@ class ResultadoLabor:
     opciones: list = field(default_factory=list)
     biron: ci.ResultadoBiron | None = None
     perfiles: list = field(default_factory=list)
+    cuadro: object = None      # cuadros.Cuadro y su verificación
+    cuadro_v: object = None
 
 
 def disenar_labor(d: DatosLabor) -> ResultadoLabor:
@@ -132,6 +151,7 @@ def disenar_labor(d: DatosLabor) -> ResultadoLabor:
     # 3c. Cimbras H (Biron)
     r = d.ancho / 2
     h_hast = d.alto - r
+    aprox = "" if d.tipo.startswith("Medio") else "Se calcula con bóveda semicircular; en esta sección es una aproximación"
     sigma_sf = ci.ACEROS_CIMBRA[d.acero_cimbra]
     if h_hast > 0:
         b = ci.biron(pres * d.espaciamiento_cimbras, r, h_hast, sigma_sf)
@@ -140,6 +160,7 @@ def disenar_labor(d: DatosLabor) -> ResultadoLabor:
         ok = [f for f in perfiles if f["cumple"]]
         libro = next((f for f in perfiles if f["cumple_libro"]), None)
         nota = f"Criterio del libro (solo flexión): {libro['perfil'].split(' ')[0]}" if libro else ""
+        nota = " · ".join(t for t in (nota, aprox) if t)
         if ok:
             f = ok[0]
             res.opciones.append(Opcion("Cimbras H", f"{f['perfil']} @ {d.espaciamiento_cimbras:.2f} m",
@@ -153,24 +174,24 @@ def disenar_labor(d: DatosLabor) -> ResultadoLabor:
         res.opciones.append(Opcion("Cimbras H", "—", "La altura debe ser ≥ ancho/2", False))
 
     # 3d. Cuadros de madera
-    alfa_eq = pres / (d.ancho * d.gamma_t)  # misma presión de diseño
-    elegido = None
-    for pulg in range(6, 15):
-        cm = md.cuadro_madera(alfa_eq, d.ancho, d.alto, d.gamma_t, d.espaciamiento_cuadros,
-                              d.sigma_madera, d.tau_madera, d_usado_cm=pulg * md.PULG)
-        if cm.corte_ok and cm.poste_ok:
-            elegido = (pulg, cm)
-            break
-    if elegido:
-        pulg, cm = elegido
-        res.opciones.append(Opcion("Cuadros de madera", f'Eucalipto Ø {pulg}" @ {d.espaciamiento_cuadros:.2f} m',
-                                   f"σ poste = {max(abs(cm.sigma_tension), abs(cm.sigma_compresion)):.0f} kg/cm² · "
-                                   f"τ = {cm.tau:.1f} kg/cm²", True,
-                                   "Usual en labores pequeñas" if d.ancho <= 3 else "Labor ancha: revisar la viabilidad",
-                                   dibujo=dict(madera_pulg=pulg, madera_esp=d.espaciamiento_cuadros)))
+    m = cq.disenar(d.tipo, d.ancho, d.alto, pres, d.espaciamiento_cuadros, d.radio, d.techo, modo=d.tipo_cuadro,
+                   holgura=d.holgura_madera, galibo=d.galibo, sigma=d.sigma_madera, tau=d.tau_madera,
+                   sigma_c=d.sigma_c_madera, metodo=d.metodo_poste, apoyo=d.apoyo_encribado, ang_max=d.angulo_max,
+                   patilla=d.patilla, ensamble=d.ensamble, espiga=.05 if d.ensamble else .04, solera=d.solera, cojo=d.cojo, k_lat=mp.k_hastial(d.rmr, d.profundidad) if d.k_hastial is None else d.k_hastial)
+    if m is None:
+        res.opciones.append(Opcion("Cuadros de madera", "—", "Ningún cuadro cabe en la sección", False))
     else:
-        res.opciones.append(Opcion("Cuadros de madera", 'Ni con Ø 14"', "Carga demasiado alta para eucalipto", False,
-                                   "Reducir espaciamiento o cambiar de sistema"))
+        pulg, cu, v, cumple = m
+        res.cuadro, res.cuadro_v = cu, v
+        nota = ("Usual en labores pequeñas" if d.ancho <= 3 else "Labor ancha: revisar la viabilidad") if cumple else \
+            "Reducir espaciamiento o cambiar de sistema"
+        res.opciones.append(Opcion(
+            "Cuadros de madera", f'Cuadro {cu.tipo} Ø {pulg}" @ {d.espaciamiento_cuadros:.2f} m' if cumple else f'Ni con Ø {pulg}"',
+            f"Sombrero {cu.largo_sombrero:.2f} m, postes {cu.largo_poste:.2f} m" + (f" a {cu.angulo:.0f}°" if cu.angulo > .5 else "") +
+            f" · sección libre {cu.libre_techo:.2f}/{cu.libre_piso:.2f} × {cu.libre_alto:.2f} m · uso poste {v.uso_poste:.0%}, "
+            f"sombrero {v.uso_sombrero:.0%}, corte {max(v.uso_corte, v.uso_ensamble):.0%}",
+            cumple and cu.galibo_ok is not False, " · ".join([nota] + cq.avisos(cu, v, d.sigma_perp_madera)),
+            dibujo=dict(madera_pulg=pulg, madera_esp=d.espaciamiento_cuadros, madera_geom=cu) if cumple else {}))
 
     # 3e. Arco noruego (sección mínima que resiste el |M| máximo de Biron)
     if h_hast > 0:
@@ -188,7 +209,7 @@ def disenar_labor(d: DatosLabor) -> ResultadoLabor:
             n = an.n_varillas(sec.as_traccion, '5/8"')
             res.opciones.append(Opcion("Arco noruego", f"Sección 28 × {hh} cm @ {d.espaciamiento_arcos:.2f} m",
                                        f"Mu = {mu:.2f} t·m · {n} Ø 5/8\" en tracción (As {sec.as_traccion:.2f} cm²)", True,
-                                       "Para roca mala a muy mala; reemplaza a las cimbras",
+                                       "Para roca mala a muy mala; reemplaza a las cimbras" + (f" · {aprox}" if aprox else ""),
                                        dibujo=dict(arco_cm=hh, arco_esp=d.espaciamiento_arcos)))
         else:
             res.opciones.append(Opcion("Arco noruego", "Ni con 28 × 59 cm", f"Mu = {mu:.2f} t·m", False,

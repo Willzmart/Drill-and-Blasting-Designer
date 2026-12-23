@@ -1,13 +1,18 @@
 """Dibujos del sostenimiento con Plotly: sección transversal y planta desarrollada.
 
-Sección tipo baúl: hastiales rectos y bóveda semicircular de radio B/2.
+La sección sigue el tipo de galería de las mallas de voladura (`tipo`). Sin tipo: hastiales rectos y bóveda
+semicircular de radio B/2, la del libro.
 """
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import plotly.graph_objects as go
+from shapely.geometry import LineString, Point, box
+
+from calculos import cuadros as cq
+from core.sections import build_section
 
 COLORES = {
     "roca": "#d9d4cc", "carga": "rgba(200,60,40,0.18)", "plastica": "#c0392b", "contorno": "#2c3e50",
@@ -38,6 +43,10 @@ class Sostenimiento:
     rf: float | None = None          # radio de la zona plástica (Martin)
     a_eq: float | None = None
     h_carga: float | None = None
+    tipo: str | None = None          # tipo de galería (core.sections); None = bóveda semicircular
+    radio: float | None = None
+    techo: float | None = None
+    madera_geom: object = None       # cuadros.Cuadro ya ajustado
     titulo: str = ""
     notas: list = field(default_factory=list)
 
@@ -48,11 +57,56 @@ def _r(s: Sostenimiento) -> float:
 
 
 def _yc(s: Sostenimiento) -> float:
-    return max(s.alto - _r(s), 0.0)
+    return _seccion(s).springline if s.tipo else max(s.alto - _r(s), 0.0)
+
+
+def _seccion(s):
+    return build_section(s.tipo, s.ancho, s.alto, s.radio, s.techo)
+
+
+def _camino(s):
+    """Contorno de la galería de piso izquierdo a piso derecho, sin el piso."""
+    P = list(_seccion(s).polygon.exterior.coords)[:-1]
+    piso = [i for i, q in enumerate(P) if q[1] < 1e-9]
+    k = max(piso, key=lambda i: P[i][0])
+    P = P[k:] + P[:k]                     # antihorario: sube por la derecha y baja por la izquierda
+    fin = min((i for i, q in enumerate(P) if q[1] < 1e-9), key=lambda i: P[i][0])
+    return P[:fin + 1][::-1]
+
+
+def _pos(s, u):
+    """Punto y normal exterior a la distancia u de la corona."""
+    L = LineString(_camino(s))
+    c = L.length / 2 + u
+    a, b = (L.interpolate(min(max(v, 0), L.length)) for v in (c - 1e-3, c + 1e-3))
+    q, m = L.interpolate(c), math.hypot(b.x - a.x, b.y - a.y)
+    return (q.x, q.y), (-(b.y - a.y) / m, (b.x - a.x) / m)
+
+
+def techo_cargado(s):
+    """Parte del contorno que recibe la roca suelta: desde el punto más ancho de un lado hasta el del otro."""
+    C = contorno(s)
+    if not s.tipo:
+        return C[1:-1]
+    m = max(x for x, _ in C) - 1e-6
+    i, j = max(k for k, q in enumerate(C) if q[0] <= -m), min(k for k, q in enumerate(C) if q[0] >= m)
+    return C[i:j + 1]
+
+
+def cuadro_de(s):
+    """El cuadro de madera ajustado a la sección de `s`."""
+    return s.madera_geom or cq.ajustar(s.tipo or cq.GALLERY_TYPES[1], s.ancho, s.alto, s.madera_pulg * .0254, s.radio, s.techo)
+
+
+def _semicircular(s):
+    """La cimbra se calcula con bóveda semicircular: así se dibuja en las secciones donde esa forma cabe."""
+    return replace(s, tipo=None) if s.tipo and s.tipo.startswith(("Baúl", "Rectangular", "Medio")) and s.alto >= s.ancho / 2 else s
 
 
 def contorno(s: Sostenimiento, n_arco: int = 60) -> list[tuple[float, float]]:
     """Contorno de piso izquierdo a piso derecho, pasando por la bóveda."""
+    if s.tipo:
+        return _camino(s)
     r, yc = _r(s), _yc(s)
     pts = [(-r, 0.0), (-r, yc)]
     for i in range(1, n_arco):
@@ -64,6 +118,13 @@ def contorno(s: Sostenimiento, n_arco: int = 60) -> list[tuple[float, float]]:
 
 def _offset(s: Sostenimiento, d: float, desde: float = 0.0, n_arco: int = 60) -> list[tuple[float, float]]:
     """Contorno desplazado d hacia adentro (d > 0) o afuera (d < 0)."""
+    if s.tipo:
+        C = _camino(s)
+        (ax, _), (bx, by) = C[0], C[1]
+        k = (bx - ax) / max(by, 1e-6)     # los hastiales se prolongan bajo el piso con su misma inclinación
+        L = LineString([(ax - k, -1.0)] + C + [(-ax + k, -1.0)]).parallel_offset(abs(d), "right" if d > 0 else "left", join_style=2)
+        P = [L.interpolate(L.project(Point(q))) for q in C]
+        return [(q.x, max(q.y, desde)) for q in P]
     r, yc = _r(s), _yc(s)
     rr = r - d
     pts = [(-rr, desde), (-rr, yc)]
@@ -75,12 +136,19 @@ def _offset(s: Sostenimiento, d: float, desde: float = 0.0, n_arco: int = 60) ->
 
 
 def perimetro_sostenido(s: Sostenimiento, desde_piso: float) -> float:
+    if s.tipo:
+        return LineString(_camino(s)).intersection(box(-99, desde_piso, 99, 99)).length
     r, yc = _r(s), _yc(s)
     return 2 * max(yc - desde_piso, 0) + math.pi * r
 
 
 def _punto_en_perimetro(s: Sostenimiento, u: float, desde_piso: float):
     """u = distancia desde la corona (negativa a la izquierda). Devuelve punto y normal exterior."""
+    if s.tipo:
+        if abs(u) > LineString(_camino(s)).length / 2:
+            return None
+        q = _pos(s, u)
+        return None if q[0][1] < desde_piso else q
     r, yc = _r(s), _yc(s)
     medio_arco = math.pi * r / 2
     lado = -1 if u < 0 else 1
@@ -112,6 +180,33 @@ def posiciones_anillo(s: Sostenimiento, esp: float, desde_piso: float):
     return out
 
 
+def _dibujar_cuadro(fig, s, c):
+    p = cq.piezas(c)
+
+    def forma(grupos, relleno, borde, nombre, visible=True):
+        xs, ys = [], []
+        for g in grupos:
+            for x, y in list(g) + [g[0]]:
+                xs.append(x), ys.append(y)
+            xs.append(None), ys.append(None)
+        if xs:
+            fig.add_trace(go.Scatter(x=xs, y=ys, fill="toself", fillcolor=relleno, mode="lines", line=dict(color=borde, width=1),
+                                     name=nombre, hoverinfo="name", showlegend=visible))
+
+    circ = [(math.cos(t), math.sin(t)) for t in (k * math.pi / 8 for k in range(16))]
+    R = p["dr"] / 2 * .94
+    forma([[(x + R * a, z + R * b) for a, b in circ] for x, z in p["rollizos"]] + p["travesanos"], "#d9b98c", "#a88452", "Encribado")
+    forma(p["costillas"], "#caa06a", "#8a6636", "Encostillado")
+    forma(p["topes"], "#d9794a", "#8f4320", "Topes")
+    forma(p["postes"] + [p["sombrero"]] + p["patillas"] + ([p["solera"]] if p["solera"] else []), COLORES["madera"], "#5d3a1a",
+          f'Cuadro {c.tipo} Ø {s.madera_pulg:.0f}" @ {s.madera_esp or 1:.2f} m')
+    for y, t in ((c.zp + c.d / 2, f"Sombrero {c.largo_sombrero:.2f} m"),):
+        fig.add_annotation(x=0, y=y, text=t, showarrow=False, font=dict(size=12, color="white"))
+    fig.add_annotation(x=0, y=c.zp / 2, showarrow=False, font=dict(size=12, color="#222"),
+                       text=f"<b>Libre</b><br>Arriba {c.libre_techo:.2f} m<br>Piso {c.libre_piso:.2f} m<br>Alto {c.libre_alto:.2f} m<br>"
+                            f"Poste {c.largo_poste:.2f} m" + (f" a {c.angulo:.0f}°" if c.angulo > .5 else ""))
+
+
 # ---------------------------------------------------------------- sección
 def figura_seccion(s: Sostenimiento) -> go.Figure:
     fig = go.Figure()
@@ -126,11 +221,10 @@ def figura_seccion(s: Sostenimiento) -> go.Figure:
 
     # Zona cargada (altura equivalente)
     if s.h_carga and s.h_carga > 0:
-        xs = [-r, -r] + [x for x, y in contorno(s)[2:-2]] + [r, r]
-        ys = [yc, s.alto + s.h_carga] + [None] * 0
-        poly_x = [-r] + [x for x, _ in contorno(s)[1:-1]] + [r, r, -r, -r]
-        poly_y = [yc] + [y for _, y in contorno(s)[1:-1]] + [yc, s.alto + s.h_carga, s.alto + s.h_carga, yc]
-        fig.add_trace(go.Scatter(x=poly_x, y=poly_y, fill="toself", fillcolor=COLORES["carga"],
+        T = techo_cargado(s)
+        T = T + [(r, s.alto + s.h_carga), (-r, s.alto + s.h_carga), T[0]]
+        poly_x, poly_y = zip(*T)
+        fig.add_trace(go.Scatter(x=poly_x, y=poly_y, fill="toself", mode="lines", fillcolor=COLORES["carga"],
                                  line=dict(color="rgba(192,57,43,0.6)", dash="dot", width=1),
                                  name=f"Roca cargada (h = {s.h_carga:.2f} m)", hoverinfo="name"))
 
@@ -144,7 +238,7 @@ def figura_seccion(s: Sostenimiento) -> go.Figure:
 
     # Excavación (vacío)
     cx, cy_ = zip(*contorno(s))
-    fig.add_trace(go.Scatter(x=list(cx) + [cx[0]], y=list(cy_) + [cy_[0]], fill="toself", fillcolor="white",
+    fig.add_trace(go.Scatter(x=list(cx) + [cx[0]], y=list(cy_) + [cy_[0]], fill="toself", mode="lines", fillcolor="white",
                              line=dict(color=COLORES["contorno"], width=2), name="Excavación",
                              hovertemplate=f"Sección {s.ancho:.2f} × {s.alto:.2f} m<extra></extra>"))
 
@@ -154,7 +248,7 @@ def figura_seccion(s: Sostenimiento) -> go.Figure:
         ext = contorno(s)
         inn = _offset(s, e)[::-1]
         px, py = zip(*(ext + inn + [ext[0]]))
-        fig.add_trace(go.Scatter(x=px, y=py, fill="toself", fillcolor=COLORES["shotcrete"], line_width=0,
+        fig.add_trace(go.Scatter(x=px, y=py, fill="toself", mode="lines", fillcolor=COLORES["shotcrete"], line_width=0,
                                  name=f"Shotcrete {s.shotcrete_cm:.1f} cm" + (" + malla" if s.malla else ""),
                                  hoverinfo="name"))
         if s.malla:
@@ -169,14 +263,14 @@ def figura_seccion(s: Sostenimiento) -> go.Figure:
         ext = _offset(s, e0, desde=0)
         inn = _offset(s, e0 + h, desde=0)[::-1]
         px, py = zip(*(ext + inn + [ext[0]]))
-        fig.add_trace(go.Scatter(x=px, y=py, fill="toself", fillcolor=COLORES["arco"], line=dict(color="#a0522d", width=1),
+        fig.add_trace(go.Scatter(x=px, y=py, fill="toself", mode="lines", fillcolor=COLORES["arco"], line=dict(color="#a0522d", width=1),
                                  name=f"Arco noruego h = {s.arco_cm:.0f} cm @ {s.arco_esp or 1:.2f} m",
                                  hoverinfo="name"))
 
     # Cimbra
     if s.cimbra:
         e0 = (s.shotcrete_cm or 0) / 100 + 0.08
-        cx2, cy2 = zip(*_offset(s, e0))
+        cx2, cy2 = zip(*_offset(_semicircular(s), e0))
         fig.add_trace(go.Scatter(x=cx2, y=cy2, mode="lines", line=dict(color=COLORES["cimbra"], width=7),
                                  name=f"Cimbra {s.cimbra} @ {s.cimbra_esp or 1:.2f} m", hoverinfo="name"))
         fig.add_trace(go.Scatter(x=[-r + e0 - 0.15, -r + e0 + 0.15, None, r - e0 - 0.15, r - e0 + 0.15],
@@ -184,21 +278,9 @@ def figura_seccion(s: Sostenimiento) -> go.Figure:
                                  showlegend=False, hoverinfo="skip"))
 
     # Cuadro de madera
-    if s.madera_pulg:
-        d = s.madera_pulg * 0.0254
-        xp = r - 0.05 - d / 2
-        ycap = min(yc + r * 0.55, s.alto - d)
-        for xx in (-xp, xp):
-            fig.add_shape(type="rect", x0=xx - d / 2, x1=xx + d / 2, y0=0, y1=ycap, fillcolor=COLORES["madera"],
-                          line=dict(color="#5d3a1a", width=1))
-        fig.add_shape(type="rect", x0=-xp - d / 2, x1=xp + d / 2, y0=ycap, y1=ycap + d,
-                      fillcolor=COLORES["madera"], line=dict(color="#5d3a1a", width=1))
-        fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", marker=dict(color=COLORES["madera"], size=12, symbol="square"),
-                                 name=f'Cuadro de madera Ø {s.madera_pulg:.0f}" @ {s.madera_esp or 1:.2f} m'))
-        # encostillado sobre el sombrero
-        fig.add_trace(go.Scatter(x=[-xp, xp], y=[ycap + d + 0.05] * 2, mode="lines",
-                                 line=dict(color=COLORES["madera"], width=3, dash="dash"),
-                                 name="Encostillado / tablas", hoverinfo="name"))
+    c = cuadro_de(s) if s.madera_pulg else None
+    if c:
+        _dibujar_cuadro(fig, s, c)
 
     # Pernos y cables
     def dibujar_anclajes(long, esp, color, nombre, ancho_linea):
@@ -223,9 +305,9 @@ def figura_seccion(s: Sostenimiento) -> go.Figure:
         dibujar_anclajes(s.cables_long, s.cables_esp, COLORES["cable"], "Cable bolting", 2)
 
     # Cotas
-    fig.add_annotation(x=0, y=-0.3, text=f"B = {s.ancho:.2f} m", showarrow=False, font=dict(size=12))
+    fig.add_annotation(x=0, y=-0.3, text=f"B = {s.ancho:.2f} m", showarrow=False, font=dict(size=13, color="#222"))
     fig.add_annotation(x=-xmax + 0.25, y=s.alto / 2, text=f"H = {s.alto:.2f} m", showarrow=False, textangle=-90,
-                       font=dict(size=12))
+                       font=dict(size=13, color="#222"))
     fig.add_shape(type="line", x0=-xmax + 0.45, x1=-xmax + 0.45, y0=0, y1=s.alto, line=dict(color="#555", width=1))
     fig.add_shape(type="line", x0=-xmax, x1=xmax, y0=0, y1=0, line=dict(color="#555", width=2))
 
@@ -243,10 +325,14 @@ def figura_planta(s: Sostenimiento, avance: float = 6.0, tresbolillo: bool = Tru
     fig = go.Figure()
     per = perimetro_sostenido(s, 0.0)
     r, yc = _r(s), _yc(s)
+    hast = (per - perimetro_sostenido(s, yc)) / 2 if s.tipo else yc
+    recta = bool(s.tipo) and s.tipo.startswith(("Rectangular", "Trapezoidal"))
+    if recta:
+        hast = math.hypot(*(b - a for a, b in zip(*contorno(s)[:2])))
     # franjas: hastial izq, bóveda, hastial der
-    for y0, y1, txt in [(0, yc, "Hastial izq."), (yc, yc + math.pi * r, "Bóveda"), (yc + math.pi * r, per, "Hastial der.")]:
+    for y0, y1, txt in [(0, hast, "Hastial izq."), (hast, per - hast, "Techo" if recta else "Bóveda"), (per - hast, per, "Hastial der.")]:
         fig.add_shape(type="rect", x0=0, x1=avance, y0=y0, y1=y1, line_width=0,
-                      fillcolor="#f4f1ec" if txt == "Bóveda" else "#ebe6de", layer="below")
+                      fillcolor="#f4f1ec" if txt in ("Bóveda", "Techo") else "#ebe6de", layer="below")
         fig.add_annotation(x=avance, y=(y0 + y1) / 2, text=txt, showarrow=False, xanchor="left", font=dict(size=11))
     fig.add_shape(type="line", x0=0, x1=avance, y0=per / 2, y1=per / 2, line=dict(color="#999", dash="dot"))
     fig.add_annotation(x=0, y=per / 2, text="Corona", showarrow=False, xanchor="right", font=dict(size=10, color="#777"))
