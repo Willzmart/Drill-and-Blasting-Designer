@@ -106,6 +106,7 @@ def render():
             ver(vistas3d.estructuras(contorno(Sostenimiento(M["ancho"], M["alto"], tipo=M.get("tipo"), radio=M.get("radio"), techo=M.get("techo")), 30), F, fam, rumbo, Lv), "v3_estr",
                 "Las fallas van en su posición; de cada familia se muestra un plano medio, repartido a lo largo de la labor.")
     if len(df) < 3:
+        ss.familias, ss.fam_frente = [], []   # sin mapeo no quedan familias de antes en la malla
         en3d([])
         st.warning("Ingresa al menos 3 discontinuidades.")
         return

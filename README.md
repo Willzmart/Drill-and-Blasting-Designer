@@ -21,6 +21,8 @@ Necesita ese servidor encendido; no funciona sin conexión.
      azimut de su eje, propio de cada labor (si no lo escribes usa el rumbo de avance). El avance en veta funciona como el de avance.
    - *Daño y sostenimiento*: zona dañada y sobrerotura con la PPV de Holmberg–Persson.
 4. **Diseño de la labor**: recibe la sección excavada y la zona dañada.
+   **Tajeo y labores (3D)**: dibuja el tajeo con sus galerías, by-pass y crucero, los corta con las familias y fallas registradas, busca las cuñas de cada
+   superficie y propone pernos, cables, malla, shotcrete y cimbras. El patrón se edita y el FS se recalcula. Descarga un reporte.
 5. **Superficie**: conserva su propio macizo; se le copian datos desde «Macizo rocoso» con un botón.
 6. **Vibraciones de superficie**: puntos a proteger con su norma, ley del sitio, onda elemental y búsqueda de retardos, onda aérea y daño al talud.
 7. **Sostenimiento de taludes**: planos, cuñas, vuelco (solo si es posible), rotura circular, SMR, anclajes, shotcrete, bermas y reporte.
@@ -53,6 +55,11 @@ Clasificación, Macizo rocoso y mezcla de shotcrete no tienen 3D porque no defin
 | Umbral de daño | 1 × σt·Vp/E | teórico; calibrar con monitoreo |
 | Umbral de rotura (sobrerotura) | 4 × σt·Vp/E | plantilla del curso |
 | Perno | zona dañada + 1 m | extiende el criterio de anclaje del libro |
+| Tajeo: zona de falla en una labor | tramo cruzado + 1 m a cada lado | criterio propio |
+| Tajeo: Q en zona de falla | Q / 2.5, o / 5 a menos de 50 m | SRF de Barton para una falla abierta |
+| Tajeo: fila de cables en la caja techo | actúa como apoyo y divide la altura | hipótesis de prediseño, sin validar |
+| Tajeo: falla casi paralela a la caja | la losa hasta la falla se carga completa | criterio propio |
+| Tajeo: σ1 inducido en la corona | 1.85 × σh | proporción del ejemplo 17 del libro; cambiar por el modelo numérico |
 
 La energía que absorbe una falla es el valor medio de la tabla 17.2 del manual de López Jimeno. No es una simulación de onda.
 
@@ -69,6 +76,65 @@ y VCR), a cada pega le toca la perforación de su altura; los accesorios se cuen
 - FS objetivo: Wesseloo y Read (2009), extremo alto del rango. Bermas: Ritchie modificado, 0,2·H + 4,5 m.
 - Criterios propios: adherencia inicial de 10 % de la UCS con tope de 4 MPa, bulbo mínimo de 1 m en barras y 3 m en cables, y la pirámide de
   roca entre anclajes para revisar el shotcrete.
+
+## Reglas tomadas de publicaciones
+
+| Dónde | Qué se añadió | Fuente |
+|---|---|---|
+| Malla · Contraste con publicaciones | Juntas por espaciamiento, abertura ≥ 3 mm, RQD y hastial con junta hacia la labor | Singh (2000) |
+| Malla · Contraste | Vacío del cuele (1.5·Φ, CVR), alivio de chimeneas ciegas, precorte 12·D | Rouse (2024) |
+| Malla · Contraste | Espacio libre al pie de la chimenea · vacíos más largos | Liu y Tran (2000) · Allen y Worsey (2015) |
+| Malla · Contraste, Vibraciones | Burden de abanicos (Rustan) y ley de VPP K = 623.87, β = 1.574 | Vishwakarma y otros |
+| Luz máxima y roca mala | Curva de luz, altura de falla, pega y carguío por RMR | Pakalnis y otros (2007) |
+| Pernos · Fricción | Adherencia por tipo y RMR, efecto del giro | Pakalnis (2007), Barnard (2015), Reardon (2022) |
+| Mathews | Clase de dilución con N′ de Potvin | Suorineni y otros (2016) |
+
+Las curvas de luz, dilución y alivio se leyeron de figuras: no son ecuaciones de los autores. La pestaña de contraste solo informa.
+
+## Cuadros de madera
+
+El cuadro se ajusta al tipo de galería de la malla, con la sobrerotura si se elige. También se puede partir de la **luz libre** que se necesita: la app
+calcula la excavación. Las fórmulas son las del libro; con sombrero a todo el ancho y postes verticales da el ejemplo 12.
+
+| Qué hace | Fuente |
+|---|---|
+| Poste flexionado por el empuje del hastial, K·σv·L²/8, con K de Sheorey. Se usa el mayor entre ese momento y el del sombrero | Huillca, tesis UNSAAC (Chalhuane) |
+| Postes a 86° (4° de la vertical), patilla de 0.30 m, espiga de 12 × 16 cm en Ø 8" | Huillca |
+| Costo por metro editable. La madera se cobra completa a cada cuadro (3 puntales) | Huillca, tablas 10 a 15 |
+| Vida útil con y sin corteza, en seco y en húmedo | Otiniano, tesis UNT (La Shole) |
+| Resistencia a la mitad con más de 20 % de humedad, solo para los valores del libro | Otiniano (citas); IC 6691 |
+| Topes en las uniones; aviso si el encribado carga al centro del sombrero | IC 6691 |
+| Castillos: carga contra acortamiento, relación de aspecto de 2.5 a 5 | Barczak y Gearhart (1993) |
+| Esfuerzos admisibles de los grupos A, B y C | Norma E.010 |
+
+| Uniones: destaje y espiga, entalladura simple, con chaflán, doble y boca de lobo, con medidas de corte | MARSA; INGEMMET |
+| Corte en el sombrero rebajado: V / (0.75·An) · (D / dn)² | Regla de la NDS para vigas entalladas en el apoyo |
+| Espaciamiento y forma del cuadro según el RMR | MARSA, págs. 13 a 16 |
+| Cuadro cojo, solera, encostillado, límite de 10 pies por pieza | MARSA |
+| Chimeneas con square-set de uno y dos compartimientos: medidas, cortes y maderas de 3 m | MARSA, págs. 28 a 33 |
+| Puntales: hasta 12 diámetros de largo, cabeza adelantada en labores inclinadas | MARSA, págs. 34 a 36 |
+
+MARSA: Baca Huamán (2007), Manual de capacitación para enmaderadores. INGEMMET: INGEMMET, SOFREMINES y OIT (1980), Formación de mineros, tomo II.
+
+El rebaje de la unión también decide el diámetro. Con «Solo el corte del libro» se vuelve a la fórmula original, que usa 0.75·A y no descuenta el rebaje.
+
+No se usó la tabla de resistencia de puntales de MARSA (pág. 35): dice toneladas, pero un puntal de 4" y uno de 9" salen casi iguales. Los números se
+comportan como esfuerzos, no como cargas. Los ensayos de flexión del INGEMMET (pág. 25) dan una rotura cercana a 800 kg/cm²: los 280 del libro dejan una
+reserva de 2.8 con madera sana.
+
+La tabla 10 de Chalhuane reparte los tres puntales de un cuadro entre 2.5 cuadros; por eso publica US$ 78.83 y la app calcula cerca de US$ 109.
+
+Criterios propios: 5 cm para topes, aviso de vacío desde 0.60 m, contacto de 60 % del poste cuando no se elige una unión y sobre la solera, roce de 0.30 entre maderas, patilla de 0.20 m del cuadro cojo en la caja, encribado de 0.35 m, carga a 15 cm del eje cuando se
+topea sobre los postes, y la dureza del eucalipto (estimada con otras maderas). La regla de la NDS es para sección rectangular y aquí se aplica al
+área neta del redondo. No se calcula la rigidez conjunta de encribado
+y roca. Cimbras y arcos noruegos se siguen calculando con bóveda semicircular; la app lo avisa.
+
+## Subir una versión nueva a Streamlit Cloud
+
+1. Borra del repositorio los archivos viejos y sube los nuevos con sus carpetas. GitHub acepta 100 archivos por carga desde el navegador.
+2. En la app: Manage app → ⋮ → Reboot app.
+
+La página de inicio muestra la versión. Si quedaron archivos de otra, la app los nombra (compara con `MANIFIESTO.txt`). Las pruebas van en un zip aparte.
 
 ## Límites
 

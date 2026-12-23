@@ -7,7 +7,7 @@ from comun.macizo import o_ejemplo
 from calculos import cimbras as ci
 from calculos import madera as md
 from calculos import madera_practica as mp
-from calculos import chimeneas_madera as cm
+from calculos import madera_practica as cm
 from calculos import cuadros as cq
 from calculos import dibujo3d
 from calculos.dibujo import Sostenimiento

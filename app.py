@@ -2,20 +2,61 @@
 
 Ejecutar:  streamlit run app.py
 """
+import hashlib
+import sys
+import threading
+import types
+from pathlib import Path
+
 import streamlit as st
 
-from comun import memoria
+VERSION = "11.0"
+RAIZ = Path(__file__).resolve().parent
+PAQUETES = ("calculos", "comun", "core", "nucleo", "superficie", "vistas")
+
+
+def _al_dia():
+    """Al subir una versión nueva, el servidor puede seguir con módulos viejos en memoria. Si los archivos cambiaron, los
+    descarta para que se carguen de nuevo. También compara la carpeta con MANIFIESTO.txt: (faltan, distintos)."""
+    m = sys.modules.setdefault("_vys_estado", types.ModuleType("_vys_estado"))
+    with m.__dict__.setdefault("candado", threading.Lock()):
+        sello = tuple((str(f), f.stat().st_mtime_ns, f.stat().st_size) for p in PAQUETES for f in sorted((RAIZ / p).glob("**/*.py")))
+        if m.__dict__.get("sello") != sello:
+            for n in [n for n in sys.modules if n.split(".")[0] in PAQUETES]:
+                del sys.modules[n]
+            faltan, distintos, lista = [], [], RAIZ / "MANIFIESTO.txt"
+            for linea in lista.read_text("utf-8").splitlines() if lista.exists() else []:
+                h, n = linea.split(" ", 1)
+                f = RAIZ / n
+                if not f.exists():
+                    faltan.append(n)
+                elif hashlib.md5(f.read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:12] != h:
+                    distintos.append(n)
+            m.sello, m.faltan, m.distintos = sello, faltan, distintos
+        return m.faltan, m.distintos
+
+
+FALTAN, DISTINTOS = _al_dia()
+if FALTAN:
+    st.error(f"La instalación de la versión {VERSION} está incompleta. Faltan {len(FALTAN)} archivos: " + ", ".join(FALTAN[:12]) +
+             ". Súbelos con sus carpetas; GitHub acepta 100 archivos por carga desde el navegador.")
+    st.stop()
+if DISTINTOS:
+    st.warning(f"Hay {len(DISTINTOS)} archivos que no son de la versión {VERSION}: " + ", ".join(DISTINTOS[:12]) +
+               ". Si quedaron de una versión anterior, vuelve a subirlos. Si los editaste tú, borra MANIFIESTO.txt.")
+
+from comun import memoria  # noqa: E402
 
 memoria.instalar()
-from vistas import (altos_esfuerzos, arcos_noruegos, cable_bolting, cargas, cimbras, clasificacion, discontinuidades, labor,  # noqa: E402
-                    madera, mathews, pernos, shotcrete, taladros_largos, vibraciones)
+from vistas import (altos_esfuerzos, arcos_noruegos, cable_bolting, cargas, cimbras, clasificacion, discontinuidades, labor, luz,  # noqa: E402
+                    madera, mathews, pernos, shotcrete, tajeo, taladros_largos, vibraciones)
 
 ss = st.session_state
 for k, v in dict(sigma_1=32.0, sigma_2=16.0, peso_t_m=9.18, capacidad_t=15.0, long_min_perno=1.85, presion_labor=8.0).items():
     ss.setdefault(k, v)
 
 PIE = "Prototipo académico. Todo diseño debe revisarlo un ingeniero responsable antes de usarse en operación."
-SOST = {"cargas": (cargas, "Cargas sobre la excavación", "download"), "pernos": (pernos, "Pernos de anclaje", "push_pin"),
+SOST = {"tajeo": (tajeo, "Tajeo y labores (3D)", "view_in_ar"), "luz": (luz, "Luz máxima y roca mala", "width"), "cargas": (cargas, "Cargas sobre la excavación", "download"), "pernos": (pernos, "Pernos de anclaje", "push_pin"),
         "cimbras": (cimbras, "Cimbras", "door_open"), "shotcrete": (shotcrete, "Shotcrete", "format_paint"),
         "madera": (madera, "Madera", "forest"), "altos": (altos_esfuerzos, "Altos esfuerzos", "bolt"),
         "mathews": (mathews, "Mathews (tajeos)", "show_chart"), "cable": (cable_bolting, "Cable bolting", "cable"),
@@ -54,9 +95,11 @@ for k, (mod, tit, ic) in SOST.items():
 pg = st.navigation({"": [P["inicio"]], "Macizo": [P["macizo"], P["clasif"], P["disc"]], "Voladura subterránea": [P["malla"], P["vib"], P["tl"]],
                     "Sostenimiento": [P["labor"], *(P[k] for k in SOST)], "Superficie": [P["superficie"], P["vibsup"], P["taludes"]]}, position="top")
 st.set_page_config(page_title=f"{pg.title} · Voladura y sostenimiento", page_icon=":material/construction:",
-                   layout="wide" if pg.url_path in ("malla", "superficie") else "centered",
+                   layout="wide" if pg.url_path in ("malla", "superficie", "tajeo") else "centered",
                    initial_sidebar_state="collapsed" if pg.url_path == "superficie" else "auto")
 ss["_pags"] = P
 if memoria.entrar(pg.url_path or "inicio") and pg.url_path == "superficie" and "v" in ss:
     ss.v += 1                                                  # rehace las tablas de superficie con sus datos actuales
 pg.run()
+if pg.url_path in ("", "inicio"):
+    st.caption(f"Versión {VERSION}")

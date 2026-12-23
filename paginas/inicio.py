@@ -32,6 +32,7 @@ PASOS = [
     ("malla", "3. Malla y voladura", f"{M['ancho']:.2f} × {M['alto']:.2f} m · {M['taladros']} taladros · {M['kg']:.1f} kg · avance {M['avance']:.2f} m"
      if M else "Avance, chimenea, pique y producción"),
     ("labor", "4. Sostenimiento de la labor", "Recibe la sección excavada y la zona dañada de la malla"),
+    ("tajeo", "5. Tajeo y labores en 3D", "Cuñas, juntas y fallas en el tajeo y sus labores, con el sostenimiento que piden"),
 ]
 for k, t, d in PASOS:
     with st.container(border=True):

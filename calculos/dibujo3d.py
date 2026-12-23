@@ -1,4 +1,5 @@
 """Vistas 3D del sostenimiento. Ejes: x = derecha mirando el frente, y = avance, z = altura. Todo a escala."""
+import copy
 import math
 
 import numpy as np
@@ -283,3 +284,215 @@ def superficie_vpp(k, alfa, vcrit, d, q):
     E.puntos(f, [(d, q, k * (d / q ** (1 / 3)) ** alfa)], "#111", 6, "Tu diseño")
     f.update_layout(scene=dict(aspectmode="cube"))
     return f
+
+
+# ================================================================ tajeo con sus labores
+CAPAS = ["Cuñas", "Fallas", "Juntas", "Sostenimiento"]
+
+
+def _hull(P):
+    from shapely.geometry import MultiPoint
+    h = MultiPoint([tuple(p) for p in P]).convex_hull
+    return list(h.exterior.coords) if h.geom_type == "Polygon" else []
+
+
+def _panel(l, a, b, d=0.0):
+    from calculos import tajeo as tj
+    C = [tj.punto(l, 0, *q) for q in (l.C * [1 - 2 * d / l.ancho, 1 - d / l.alto])]
+    return [p + l.d * a for p in C], [p + l.d * b for p in C]
+
+
+def tajeo_labores(t, ls, J, R, req, capas=CAPAS, solo=None, alto=680, vent=None):
+    """Tajeo, labores, trazas de juntas, fallas, cuñas y sostenimiento. `solo`: nombre de una labor para verla de cerca; `vent` = (desde, hasta) recorta esa labor."""
+    from calculos import tajeo as tj
+    from nucleo.vistas3d import COL_F, COL_J
+    f = E.nueva(alto, "x (m), hacia la caja techo", "y (m), rumbo de la veta", "z (m)", (1.3, -1.35, .5) if solo in (None, "Tajeo") else (1.3, -1.3, .7), id=f"taj_{solo}")
+    lejos = solo is None                                            # vista general: líneas finas y fallas más transparentes
+    L = [l for l in ls if solo in (None, l.nombre)]
+    taj = solo in (None, "Tajeo")
+    if solo == "Tajeo":
+        L = []
+    corta = lambda T: [(max(a, vent[0]), min(b, vent[1])) for a, b in T if min(b, vent[1]) - max(a, vent[0]) > .05] if vent else T
+    if vent and L:
+        L = [copy.copy(L[0])]
+        L[0].tramos = corta(L[0].tramos)
+    ve = lambda p: not (vent and L) or vent[0] - .5 <= (p - L[0].o) @ L[0].d <= vent[1] + .5
+    G = [g for g in R.G if solo in (None, g.elem)]
+    V = [p for l in L for a, b in l.tramos for q in tj.paneles(l, a, b) for p in q]
+    if taj:
+        V += [p for c in t.caras for p in c.P]
+    V = np.array(V)
+    A, B = V.min(0) - 2.5, V.max(0) + 2.5
+    if taj:
+        if t.z0 > 0:
+            S = np.array([[-0 * t.cot, 0, 0], [t.w, 0, 0], [-t.z0 * t.cot + t.w, 0, t.z0], [-t.z0 * t.cot, 0, t.z0]])
+            y = np.array([0, t.L, 0])
+            E.franja(f, np.r_[S, S[:1]], np.r_[S, S[:1]] + y, "#a08c6a", .35, "Relleno")
+            for q in (S, S + y):
+                E.poligono(f, q, "#a08c6a", .35)
+        for i, c in enumerate(t.caras):
+            E.poligono(f, c.P, "#d8a84e", .20, "Tajeo abierto" if not i else None, borde="#8a6a22")
+    for i, l in enumerate(L):
+        for k, (a, b) in enumerate(l.tramos):
+            P, Q = _panel(l, a, b)
+            E.franja(f, P + P[:1], Q + Q[:1], "#9aa5ad", .30, "Labores" if not i and not k else None)
+            for q in (P, Q):
+                E.linea(f, q + q[:1], "#46525a", 3)
+    if solo is None and L:
+        C = [tj.punto(l, (l.tramos[0][0] + l.tramos[0][1]) / 2 if l.tramos else l.L / 2, 0, l.alto + 1) for l in L]
+        f.add_scatter3d(x=[p[0] for p in C], y=[p[1] for p in C], z=[p[2] for p in C], mode="text", text=[l.nombre for l in L], showlegend=False,
+                        textfont=dict(size=13, color="#8795a1"), hoverinfo="skip")
+    sup = [q for l in L for a, b in l.tramos for q in tj.paneles(l, a, b)] + ([c.P for c in t.caras] if taj else [])
+    nf = nj = 0
+    for j in J:
+        if j.D is None:
+            col = COL_J[nj % len(COL_J)]
+            nj += 1
+            if "Juntas" in capas:
+                T, s = tj.trazas(sup, j)
+                E.tramos(f, T, col, 1 if lejos else 2, f"{j.n} {j.dip:.0f}/{j.dir:03.0f}, trazas cada {s:.1f} m")
+        else:
+            col = COL_F[nf % len(COL_F)]
+            nf += 1
+            if "Fallas" in capas:
+                E.plano(f, j.v, j.p, A, B, col, .10 if lejos else .20, f"{j.n} {j.dip:.0f}/{j.dir:03.0f}", j.e, texto=f"{j.n}: {j.dip:.0f}/{j.dir:03.0f}, {j.e:.2f} m de espesor")
+                E.tramos(f, tj.trazas(sup, j)[0], col, 6)
+    if "Cuñas" in capas or "Cuñas estables" in capas:
+        v = set()
+        for g, k in tj.principales(R, req):
+            if solo not in (None, k.elem) or not ve(k.P.mean(0)):
+                continue
+            mal = k.fs < req
+            if not mal and "Cuñas estables" not in capas:
+                continue
+            P, T = tj.solido(k)
+            nom = "Cuña que necesita sostenimiento" if mal else "Cuña estable"
+            E.malla(f, P, T, "#d62f2f" if mal else "#3a9a57", .80 if mal else .35, nom, nom not in v, legendgroup=nom,
+                    texto=f"{k.elem} · {k.cara}<br>{' + '.join(k.planos)}<br>{k.peso:.1f} t, {k.alt:.1f} m de alto<br>{k.modo}<br>FS sin soporte {'∞' if math.isinf(k.fs) else format(k.fs, '.2f')}")
+            v.add(nom)
+            if lejos and mal:                                       # de lejos la cuña casi no se ve: se marca con un punto
+                E.puntos(f, [P.mean(0)], "#ff3b30", 7, texto=[f"{k.elem} · {k.cara}: {k.peso:.1f} t"], simbolo="diamond")
+            E.tramos(f, tj.bordes(k), "#4a0d0d" if mal else "#1d5a30", 3)
+    if "Sostenimiento" in capas:
+        X = {"Pernos": [], "Cables": []}
+        for g in G:
+            if g.elem != "Tajeo" and g.base == "Techo" and g.sh:
+                for a, b in corta(g.tramos):
+                    P, Q = _panel(g.l, a, b, g.sh / 100)
+                    E.franja(f, P, Q, "#6f777c" if not g.zona else "#4d5357", .28 if not g.zona else .55, None)
+            if g.elem != "Tajeo" and g.base == "Techo" and g.cimbra:
+                for a, b in corta(g.tramos):
+                    E.vigas(f, [_panel(g.l, y, y, .12)[0] for y in a + tj._centrado(b - a, 1.2)], .13, .13, COLORES["cimbra"], None)
+            T = [q for q in tj.anclajes(t, g) if ve(q[0])]
+            X["Cables" if getattr(g, "fila", None) or (g.sol and g.sol.sis == "Cables") else "Pernos"] += T
+        for i in R.nudos:
+            if solo is None or solo in i.n.split(" – "):
+                X["Cables"] += [q for q in tj.anclajes_nudo(i) if ve(q[0])]
+        for k, col, an in (("Pernos", COLORES["perno"], 1.5 if lejos else 4), ("Cables", COLORES["cable"], 1.5 if lejos else 4)):
+            E.tramos(f, X[k], col, an, f"{k}: {len(X[k])}" if X[k] else None)
+            if not lejos:
+                E.puntos(f, [p for p, _ in X[k]], COLORES["placa"], 2.5, simbolo="square")
+        for nom, col, si in (("Shotcrete", "#6f777c", any(g.sh for g in G if g.l)), ("Cimbras cada 1.2 m", COLORES["cimbra"], any(g.cimbra for g in G if g.l))):
+            if si:
+                f.add_scatter3d(x=[None], y=[None], z=[None], mode="markers", marker=dict(size=9, color=col, symbol="square"), name=nom)
+    return f
+
+
+def corte_tajeo(t, ls, J, R, req, o, n, r, ventana, capas=CAPAS, alto=560):
+    """Sección vertical por el punto `o`, normal a `n`; `r` es la horizontal del dibujo. ventana = (u0, u1, z0, z1)."""
+    import plotly.graph_objects as go
+    from shapely.geometry import LineString, box
+    from calculos import tajeo as tj
+    from nucleo.vistas3d import COL_F, COL_J
+    f, c0 = go.Figure(), float(o @ n)
+    uv = lambda p: (float((p - o) @ r), float(p[2]))
+    u0, u1, z0, z1 = ventana
+    W = box(u0, z0, u1, z1)
+
+    def linea(j, D, ancho, col, nom, raya=None, ley=True):
+        """Traza del plano j.v·X = D en el corte."""
+        a, b, d = float(j.v @ r), float(j.v[2]), D - float(j.v @ o) + float(j.v[2]) * float(o[2])
+        m = math.hypot(a, b)
+        if m < .05:
+            return False
+        p, q, L = np.array([a, b]) * d / m ** 2, np.array([-b, a]) / m, 1e3
+        g = LineString([p - q * L, p + q * L]).intersection(W)
+        if g.is_empty or g.geom_type != "LineString":
+            return False
+        x, y = zip(*g.coords)
+        f.add_trace(go.Scatter(x=x, y=y, mode="lines", line=dict(color=col, width=ancho, dash=raya), name=nom, showlegend=ley, legendgroup=nom, hoverinfo="name"))
+        return True
+
+    def relleno(P, col, borde, nom, op=1.0, ley=True, texto=None):
+        x, y = zip(*P)
+        f.add_trace(go.Scatter(x=x, y=y, mode="lines", fill="toself", fillcolor=col, line=dict(color=borde, width=2), name=nom, opacity=op, showlegend=ley, legendgroup=nom,
+                               hoverinfo="text" if texto else "skip", text=texto))
+    relleno([(u0, z0), (u1, z0), (u1, z1), (u0, z1), (u0, z0)], "#e6e1d9", "#cfc8bd", "Roca", ley=False)
+    nf = nj = 0
+    for j in J:
+        if j.D is None:
+            col, nj = COL_J[nj % len(COL_J)], nj + 1
+            if "Juntas" not in capas:
+                continue
+            m = [(u, z) for u in (u0, u1) for z in (z0, z1)]
+            v = [float(j.v @ (o + r * u + tj.Z * (z - o[2]))) for u, z in m]
+            e = max(j.s or 1., (max(v) - min(v)) / 14)
+            ley = True
+            for k in range(math.ceil(min(v) / e), math.floor(max(v) / e) + 1):
+                ley = not linea(j, k * e, 1, col, f"{j.n}, cada {e:.1f} m", "dot", ley) and ley
+    hue = []
+    if abs(n[1]) > .9 and 0 < o[1] < t.L or abs(n[1]) <= .9:
+        S = [p for q in [c.P for c in t.caras] for s in tj.segmentos([q], n, [c0]) for p in s]
+        H = _hull([uv(p) for p in S]) if len(S) > 2 else []
+        if H:
+            relleno(H, "#fdf6e3", "#8a6a22", "Tajeo")
+            hue.append(H)
+    pr = True
+    for l in ls:
+        S = [p for a, b in l.tramos for p in _corte_labor(l, a, b, n, c0)]
+        H = _hull([uv(p) for p in S]) if len(S) > 2 else []
+        if H:
+            relleno(H, "#ffffff", "#2c3e50", "Labores", ley=pr, texto=l.nombre)
+            pr = False
+    for j in J:
+        if j.D is None:
+            continue
+        col, nf = COL_F[nf % len(COL_F)], nf + 1
+        if "Fallas" in capas:
+            linea(j, j.D, 5, col, f"{j.n} {j.dip:.0f}/{j.dir:03.0f}")
+    if "Cuñas" in capas or "Cuñas estables" in capas:
+        v = set()
+        for g, k in tj.principales(R, req):
+            if k.fs >= req and "Cuñas estables" not in capas:
+                continue
+            P, T = tj.solido(k)
+            S = [p for s in tj.segmentos([P[list(q)] for q in T], n, [c0]) for p in s]
+            H = _hull([uv(p) for p in S]) if len(S) > 2 else []
+            if H:
+                mal = k.fs < req
+                nom = "Cuña que necesita sostenimiento" if mal else "Cuña estable"
+                relleno(H, "rgba(214,47,47,.65)" if mal else "rgba(58,154,87,.45)", "#4a0d0d" if mal else "#1d5a30", nom, ley=nom not in v,
+                        texto=f"{k.elem} · {k.cara}: {k.peso:.1f} t, {k.modo}")
+                v.add(nom)
+    if "Sostenimiento" in capas:
+        for nom, col, T in (("Pernos", COLORES["perno"], [(q, g.sol.s) for g in R.G if g.sol and g.sol.sis == "Pernos" for q in tj.anclajes(t, g)]),
+                            ("Cables", COLORES["cable"], [(q, g.fila.s if getattr(g, "fila", None) else g.sol.s) for g in R.G if getattr(g, "fila", None) or (g.sol and g.sol.sis == "Cables")
+                                                          for q in tj.anclajes(t, g)] + [(q, 2.) for i in R.nudos for q in tj.anclajes_nudo(i)])):
+            x, y = [], []
+            for (p, q), s in T:
+                if abs(float(p @ n) - c0) <= s / 2 + 1e-6:
+                    a, b = uv(p), uv(q)
+                    x += [a[0], b[0], None]
+                    y += [a[1], b[1], None]
+            if x:
+                f.add_trace(go.Scatter(x=x, y=y, mode="lines", line=dict(color=col, width=2.5), name=nom, hoverinfo="skip"))
+    f.update_xaxes(range=[u0, u1], title="m", constrain="domain", showgrid=False)
+    f.update_yaxes(range=[z0, z1], title="z (m)", scaleanchor="x", showgrid=False)
+    f.update_layout(height=alto, plot_bgcolor="white", margin=dict(l=10, r=10, t=10, b=10), legend=dict(orientation="h", y=-.12))
+    return f
+
+
+def _corte_labor(l, a, b, n, c0):
+    from calculos import tajeo as tj
+    P = tj.paneles(l, a, b) + [[tj.punto(l, a, *l.C[0]), tj.punto(l, a, *l.C[-1]), tj.punto(l, b, *l.C[-1]), tj.punto(l, b, *l.C[0])]]
+    return [p for s in tj.segmentos(P, n, [c0]) for p in s]
