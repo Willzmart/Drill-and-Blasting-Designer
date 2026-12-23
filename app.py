@@ -46,11 +46,13 @@ P = dict(inicio=st.Page("paginas/inicio.py", title="Inicio", icon=":material/hom
          vib=_p(vibraciones, "Vibraciones", "vibraciones", "vibration"),
          tl=_p(taladros_largos, "Taladros largos (libro)", "taladros-largos", "vertical_align_bottom"),
          labor=_p(labor, "Diseño de la labor", "labor", "foundation", True),
-         superficie=st.Page("paginas/superficie.py", title="Voladura de superficie", url_path="superficie", icon=":material/terrain:"))
+         superficie=st.Page("paginas/superficie.py", title="Voladura de superficie", url_path="superficie", icon=":material/terrain:"),
+         vibsup=st.Page("paginas/vibraciones_sup.py", title="Vibraciones de superficie", url_path="vibraciones-superficie", icon=":material/vibration:"),
+         taludes=st.Page("paginas/taludes.py", title="Sostenimiento de taludes", url_path="taludes", icon=":material/landslide:"))
 for k, (mod, tit, ic) in SOST.items():
     P[k] = _p(mod, tit, k, ic, True)
 pg = st.navigation({"": [P["inicio"]], "Macizo": [P["macizo"], P["clasif"], P["disc"]], "Voladura subterránea": [P["malla"], P["vib"], P["tl"]],
-                    "Sostenimiento": [P["labor"], *(P[k] for k in SOST)], "Superficie": [P["superficie"]]}, position="top")
+                    "Sostenimiento": [P["labor"], *(P[k] for k in SOST)], "Superficie": [P["superficie"], P["vibsup"], P["taludes"]]}, position="top")
 st.set_page_config(page_title=f"{pg.title} · Voladura y sostenimiento", page_icon=":material/construction:",
                    layout="wide" if pg.url_path in ("malla", "superficie") else "centered",
                    initial_sidebar_state="collapsed" if pg.url_path == "superficie" else "auto")

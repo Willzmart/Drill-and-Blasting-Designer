@@ -100,10 +100,11 @@ class VerticalOptions:
     SB: float = 1.25
     Lmax_ft: float = 102.0        # capacidad del equipo de taladros largos (Simba)
     dip_deg: float = 90.0         # inclinación de la chimenea respecto a la horizontal (90 = vertical)
+    juntas: object | None = None  # nucleo.juntas.Cierre: factores aprobados para contorno (fc) y destroza (fa)
 
 
-def _layout_face(vs, opening, cut_holes, relief, B_ring, SB, contour_S, contour_B, offset, center=(0, 0)):
-    cont, cpoly = uniform_contour(vs.polygon, offset, contour_S)
+def _layout_face(vs, opening, cut_holes, relief, B_ring, SB, contour_S, contour_B, offset, center=(0, 0), f=None):
+    cont, cpoly = uniform_contour(vs.polygon, offset, contour_S, f)
     existing = [(h[1], h[2]) for h in cut_holes] + [(x, y) for x, y, *_ in cont]
     helpers = fill_helpers(vs.polygon, cpoly, opening, existing, [(r[0], r[1]) for r in relief], B_ring, SB,
                            max(contour_B, 0.25), center=center, mirror_axis=center[0])
@@ -152,6 +153,13 @@ def run_vertical(labor, vs, rock: Rock, exm: Explosive, o: VerticalOptions, cost
     B_ring = min(o.B_override, B_lim) if o.B_override else B_lim
     if o.B_override and o.B_override > B_lim:
         res.warnings.append(f"Burden impuesto mayor que el límite ({B_lim:.2f} m): se usa el límite.")
+    ju = o.juntas
+    fa, fcj = (ju.fa, ju.fc) if ju else (1.0, None)
+    B_ring *= fa
+    fq = ju.fq if ju else 1.0                  # carga por taladro que mantiene el kg/m³ con la malla cerrada
+    q_dz = q_av * fq
+    if ju:
+        lg.add(F0, "Cierre por juntas en destroza", "f_a", fa, "", f"burden y espaciamiento × f_a; carga lineal × {fq:.2f} para mantener el kg/m³")
     lg.add(F0, "Burden de destroza (Holmberg)", "B", B_ring, "m",
            f"0.9·√(q·RWS/(Ĉ·f·S/B)) − F, f = {1.20 if up else 1.45}")
     contour_B = contour_S / 0.8 if not o.contour.startswith("Recorte") else 1.25 * contour_S
@@ -162,6 +170,13 @@ def run_vertical(labor, vs, rock: Rock, exm: Explosive, o: VerticalOptions, cost
         rows.append(new_hole(z, group.get(z, 5), x, y, x, y, Z0, u, L, T, cargas, d_mm or o.d1_mm, exm.label(),
                              B, S, q, cuele=z in ("Arranque", "Cuadrante 1", "Cuadrante 2", "Cuadrante 3"),
                              w_cart=exm.w_cart, tacos=tacos))
+
+    def contorno_f(nx_, ny_):
+        return fcj(nx_, ny_) if fcj else 1.0
+
+    def marca(fk):
+        if ju:
+            rows[-1]["f_junta"] = fk
 
     def long_hole(z, x, y, L, s0, s1, q, T_st, B, S):
         """Taladro descendente desde el nivel superior: carga entre s0 y s1 (medido desde el collar),
@@ -254,9 +269,13 @@ def run_vertical(labor, vs, rock: Rock, exm: Explosive, o: VerticalOptions, cost
                 opening = opening.union(Polygon([(sc["dist"] * math.cos(math.radians(sc["rot"] + 90 * j)),
                                                   sc["dist"] * math.sin(math.radians(sc["rot"] + 90 * j)))
                                                  for j in range(4)]))
-            cont, cpoly = uniform_contour(vs.polygon, o.offset, contour_S)
+            cont, cpoly = uniform_contour(vs.polygon, o.offset, contour_S, fcj)
             for (x, y, nx_, ny_) in cont:
-                long_hole("Contorno", x, y, L, L - tr, L - 0.3, 0.5 * q_dest, 12 * D1 / 1000, contour_B, contour_S)
+                fk = contorno_f(nx_, ny_)
+                long_hole("Contorno", x, y, L, L - tr, L - 0.3, 0.5 * q_dest * fk, 12 * D1 / 1000, contour_B, contour_S * fk)
+                marca(fk)
+            S_fr *= fa
+            q_dest *= fq
             existing = [(r["x"], r["y"]) for r in rows]
             helpers = fill_helpers(vs.polygon, cpoly, opening.convex_hull, existing,
                                    [(r["x"], r["y"]) for r in rel_rows], S_fr, 1.0, max(contour_B, 0.3))
@@ -368,6 +387,7 @@ def run_vertical(labor, vs, rock: Rock, exm: Explosive, o: VerticalOptions, cost
         if o.method == PIQUE_METHODS[0]:  # banqueo: media sección más alta
             Bm, ch = bmax_langefors(o.d1_mm, exm.rho, exm.rws, c, 1.0, o.SB)
             B = min(o.B_override, Bm) if o.B_override else min(Bm - o.F, 0.6 * L_face)
+            B *= fa
             lg.add(F1, "Burden de banqueo (Langefors)", "B", B, "m", "D/33·√(ρe·PRP/(ĉ·f·S/B)), f = 1")
             half = vs.polygon.intersection(Polygon([(-50, 0), (50, 0), (50, 50), (-50, 50)]))
             S = o.SB * B
@@ -376,7 +396,7 @@ def run_vertical(labor, vs, rock: Rock, exm: Explosive, o: VerticalOptions, cost
                 xs = np.arange(-vs.a / 2 + 0.2, vs.a / 2 - 0.1, S)
                 for x in xs:
                     if half.buffer(-0.1).contains(Point(x, y)):
-                        hole("Destroza", x, y, L_face, [(Lt, L_face, q_av)], Lt, B, S, q_av)
+                        hole("Destroza", x, y, L_face, [(Lt, L_face, q_dz)], Lt, B, S, q_dz)
             res.sources = [(x, 0.0) for x in np.linspace(-vs.a / 2, vs.a / 2, 7)]
             vol = half.area * adv
             B_ring = B
@@ -391,10 +411,12 @@ def run_vertical(labor, vs, rock: Rock, exm: Explosive, o: VerticalOptions, cost
                 res.warnings.append(f"El burden de destroza ({B_ring:.2f} m) y el del contorno ({contour_B:.2f} m) no caben "
                                     f"en el radio del pique ({R:.2f} m): se usa un solo anillo intermedio. Reduzca el "
                                     f"diámetro de perforación o use sección completa.")
-            cont_sp, _ = uniform_contour(vs.polygon, o.offset, contour_S)
+            cont_sp, _ = uniform_contour(vs.polygon, o.offset, contour_S, fcj)
             cq_sp = 90 * d1 ** 2 if not o.contour.startswith("Recorte") else 0.5 * q_av
             for (x, y, nx_, ny_) in cont_sp:
-                hole("Contorno", x, y, L_face, [(Lt, L_face, cq_sp)], Lt, contour_B, contour_S, cq_sp)
+                fk = contorno_f(nx_, ny_)
+                hole("Contorno", x, y, L_face, [(Lt, L_face, cq_sp * fk)], Lt, contour_B, contour_S * fk, cq_sp * fk)
+                marca(fk)
                 rows[-1]["grupo"] = int((math.atan2(y, x) % (2 * math.pi)) / (2 * math.pi / nsec))
             for k in range(nsec):
                 ang0 = 2 * math.pi * k / nsec
@@ -402,8 +424,8 @@ def run_vertical(labor, vs, rock: Rock, exm: Explosive, o: VerticalOptions, cost
                     narc = max(1, round(2 * math.pi * rr / nsec / (o.SB * B_ring)))
                     for j in range(narc):
                         ang = ang0 + (j + 0.5) * 2 * math.pi / nsec / narc
-                        hole("Destroza", rr * math.cos(ang), rr * math.sin(ang), L_face, [(Lt, L_face, q_av)], Lt,
-                             B_ring, o.SB * B_ring, q_av)
+                        hole("Destroza", rr * math.cos(ang), rr * math.sin(ang), L_face, [(Lt, L_face, q_dz)], Lt,
+                             B_ring, o.SB * B_ring, q_dz)
                         rows[-1]["grupo"] = k
             res.sources = [(r_ * 1.0, 0.0) for r_ in np.linspace(0, R, 5)]
             vol = vs.area * adv
@@ -417,38 +439,51 @@ def run_vertical(labor, vs, rock: Rock, exm: Explosive, o: VerticalOptions, cost
                 RR = R_sh - o.offset if k == NR else k * Bk_r
                 if RR <= r_open + 0.5 * Bk_r:
                     continue
-                NH = max(4, math.ceil(2 * math.pi * RR / Bk_r))
-                Sr = 2 * math.pi * RR / NH
                 zona = "Contorno" if k == NR else "Destroza"
+                if ju and k == NR:             # anillo del contorno: espaciamiento según el ángulo con las juntas
+                    for (x, y, nx_, ny_) in uniform_contour(Point(0, 0).buffer(RR, 64), 0.0, Bk_r, fcj)[0]:
+                        fk, a_ = contorno_f(nx_, ny_), math.atan2(y, x)
+                        hole(zona, x, y, Hk, [(Tk, Hk, q_av * fk)], Tk, Bk_r, Bk_r * fk, q_av * fk,
+                             u=(math.sin(gk) * math.cos(a_), math.sin(gk) * math.sin(a_), -math.cos(gk)))
+                        rows[-1]["grupo"] = 4 + k
+                        marca(fk)
+                    continue
+                q_a = q_av * fq                # el burden del anillo fija el avance (L = 2B): solo se cierra el espaciamiento
+                NH = max(4, math.ceil(2 * math.pi * RR / (Bk_r * fa)))
+                Sr = 2 * math.pi * RR / NH
                 lg.add("2. Anillos — Konya", f"Anillo {k}: radio, N° de barrenos y espaciamiento real", "R / N_H / S",
                        f"{RR:.2f} / {NH} / {Sr:.2f}", "m", "(9.4–9.5) N_H = 2π·R_R/S; S_real = 2π·R_R/N_H")
                 for j in range(NH):
                     a_ = 2 * math.pi * j / NH + (math.pi / NH if k % 2 else 0.0)
                     x, y = RR * math.cos(a_), RR * math.sin(a_)
                     u = (math.sin(gk) * math.cos(a_), math.sin(gk) * math.sin(a_), -math.cos(gk)) if k == NR else None
-                    hole(zona, x, y, Hk, [(Tk, Hk, q_av)], Tk, Bk_r, Sr, q_av, u=u)
+                    hole(zona, x, y, Hk, [(Tk, Hk, q_a)], Tk, Bk_r, Sr, q_a, u=u)
                     rows[-1]["grupo"] = 4 + k
             res.sources = [(r["x"], r["y"]) for r in rel_rows] if rel_rows else [(0.0, 0.0)]
             vol = vs.area * adv
         elif o.method not in (PIQUE_METHODS[0], PIQUE_METHODS[1]):
             cont, helpers = _layout_face(vs, opening, [(None, r["x"], r["y"]) for r in rows],
                                          [(r["x"], r["y"]) for r in rel_rows], B_ring, o.SB, contour_S, contour_B,
-                                         o.offset)
+                                         o.offset, f=fcj)
             for x, y in helpers:
-                hole("Destroza", x, y, L_face, [(Lt, L_face, q_av)], Lt, B_ring, o.SB * B_ring, q_av)
+                hole("Destroza", x, y, L_face, [(Lt, L_face, q_dz)], Lt, B_ring, o.SB * B_ring, q_dz)
             cq = 90 * d1 ** 2 if not o.contour.startswith("Recorte") else 0.5 * q_av
             for (x, y, nx_, ny_) in cont:
-                hole("Contorno", x, y, L_face, [(Lt, L_face, cq)], Lt, contour_B, contour_S, cq)
+                fk = contorno_f(nx_, ny_)
+                hole("Contorno", x, y, L_face, [(Lt, L_face, cq * fk)], Lt, contour_B, contour_S * fk, cq * fk)
+                marca(fk)
             res.sources = [(r["x"], r["y"]) for r in rel_rows] if rel_rows else [(0.0, 0.0)]
             vol = vs.area * adv
         elif o.method == PIQUE_METHODS[0]:
-            cont, _ = uniform_contour(vs.polygon, o.offset, contour_S)
+            cont, _ = uniform_contour(vs.polygon, o.offset, contour_S, fcj)
             cq = 0.5 * q_av
             for (x, y, nx_, ny_) in cont:
                 if y >= 0:
-                    hole("Contorno", x, y, L_face, [(Lt, L_face, cq)], Lt, contour_B, contour_S, cq)
+                    fk = contorno_f(nx_, ny_)
+                    hole("Contorno", x, y, L_face, [(Lt, L_face, cq * fk)], Lt, contour_B, contour_S * fk, cq * fk)
+                    marca(fk)
         Lh = L_face
-        blk_frag = dict(B=B_ring, S=o.SB * B_ring, q=q_av, Lc=L_face - Lt, H=L_face, Q=q_av * (L_face - Lt))
+        blk_frag = dict(B=B_ring, S=o.SB * B_ring, q=q_dz, Lc=L_face - Lt, H=L_face, Q=q_dz * (L_face - Lt))
     res.holes = finalize_holes(rows, order)
     charge_warnings(res)
     res.relief = pd.DataFrame(rel_rows, columns=["x", "y", "d_mm", "X0", "Y0", "Z0", "ux", "uy", "uz", "L"])
@@ -469,8 +504,12 @@ def run_vertical(labor, vs, rock: Rock, exm: Explosive, o: VerticalOptions, cost
         kind = {CHIMENEA_METHODS[0]: "manual", CHIMENEA_METHODS[1]: "jora", CHIMENEA_METHODS[2]: "alimak",
                 CHIMENEA_METHODS[5]: "vcr"}.get(o.method, "largos")
         raise_dip_log(res, o.dip_deg, o.length, kind, None if o.method in long_methods else P.get("adv"))
+    # taladros largos: se perforan una vez y se disparan por tramos, así que a cada pega le toca su parte de la perforación
+    P["f_perf"] = min(1.0, vol / (vs.area * o.length)) if o.method in long_methods else 1.0
+    if P["f_perf"] < 1:
+        lg.add("3. Resultados", "Perforación que corresponde a la pega", "h/L", P["f_perf"], "", "altura de la pega / longitud del taladro")
     res.summary = summary_common(res, vol, rock.rho, cost, extra={"Avance por pega (m)": P.get("adv", np.nan),
-                                                                   "Área de la sección (m²)": vs.area})
+                                                                   "Área de la sección (m²)": vs.area}, f_perf=P["f_perf"])
     rws = exm.rws * 100
     if labor == "Chimenea":
         res.frag = dict(B=blk_frag["B"], S=blk_frag["S"], q=blk_frag["q"], Lc=blk_frag["Lc"], H=blk_frag["H"],

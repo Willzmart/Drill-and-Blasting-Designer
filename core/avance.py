@@ -83,6 +83,7 @@ class AvanceOptions:
     cuneta_side: str = "Derecha"
     cuneta_w: float = 0.40           # ancho de la cuneta (m)
     cuneta_d: float = 0.30           # profundidad de la cuneta bajo el piso (m)
+    f_lado: dict | None = None       # factor de espaciamiento y carga por lado: corona, der, izq (juntas); ayudas: solo carga
 
 
 def run_avance(section, rock: Rock, drill: Drill, exm: Explosive, exc: Explosive, o: AvanceOptions,
@@ -245,7 +246,7 @@ def run_avance(section, rock: Rock, drill: Drill, exm: Explosive, exc: Explosive
     rows = []
     gam = math.radians(o.gamma_deg)
 
-    def charges(zona, L, B, qz=None, spec=None):
+    def charges(zona, L, B, qz=None, spec=None, fc=1.0):
         """Devuelve (Lt, cargas[(s0,s1,q)], q_ref)."""
         if spec and "Tk" in spec:  # cuña quemada de Konya: taco 0.5·B
             T = min(spec["Tk"], 0.5 * L)
@@ -259,8 +260,8 @@ def run_avance(section, rock: Rock, drill: Drill, exm: Explosive, exc: Explosive
             return 0.0, [(a, b, spec["q"]) for a, b in spec["decks"]], spec["q"]
         if zona in ("Corona",) + (("Hastiales",) if konya else ()) and controlled:
             if o.contour_charge != CONTOUR_CHARGES[0]:
-                return contour_cartridges(L, Lt)
-            return Lt, [(Lt, L, q_cor)], q_cor
+                return contour_cartridges(L, Lt, q_cor * fc)
+            return Lt, [(Lt, L, q_cor * fc)], q_cor * fc
         m = o.charge_method
         if m.startswith("Carpio — q₀"):
             q = qz if (qz and zona in CUT_Z) else q0
@@ -280,19 +281,21 @@ def run_avance(section, rock: Rock, drill: Drill, exm: Explosive, exc: Explosive
 
     cdet = {}      # detalle de la carga del contorno con cartuchos (para la memoria de cálculo)
 
-    def contour_cartridges(L, Lt):
-        det = cartridge_column(L, Lt, q_cor, exc, exm, o.contour_charge, o.n_bottom)
+    def contour_cartridges(L, Lt, q_c):
+        det = cartridge_column(L, Lt, q_c, exc, exm, o.contour_charge, o.n_bottom)
         if "warn" in det and det["warn"]:
             cdet["warn"] = det["warn"]
         if "cargas" not in det:
-            return Lt, [(Lt, L, q_cor)], q_cor
+            return Lt, [(Lt, L, q_c)], q_c
         cdet.update(det)
-        return Lt, det["cargas"], q_cor
+        return Lt, det["cargas"], q_c
 
-    def add_face_hole(zona, x, y, ux_lat, uz_lat, B, S, qz=None, spec=None, Lh=None, d_mm=None):
+    def add_face_hole(zona, x, y, ux_lat, uz_lat, B, S, qz=None, spec=None, Lh=None, d_mm=None, fc=1.0):
         L = Lh if Lh else L_face
         cdet.pop("esp", None)
-        T, cargas, qref = charges("Arrastre" if zona == "Cuneta" else zona, L, B, qz, spec)
+        T, cargas, qref = charges("Arrastre" if zona == "Cuneta" else zona, L, B, qz, spec, fc)
+        if fc != 1.0 and not (controlled and zona in ("Corona",) + (("Hastiales",) if konya else ())):
+            cargas, qref = [(a, b, q * fc) for a, b, q in cargas], qref * fc      # carga plena rebajada por juntas
         uy = math.sqrt(max(1e-6, 1 - ux_lat ** 2 - uz_lat ** 2))
         ex = exc if (zona == "Corona" and controlled) else exm
         if konya and controlled and zona == "Hastiales":
@@ -323,12 +326,16 @@ def run_avance(section, rock: Rock, drill: Drill, exm: Explosive, exc: Explosive
     cpoly = orient(s.polygon.buffer(-off, join_style=2), 1.0) if off > 0 else s.polygon
     spring_c = min(s.springline, cpoly.bounds[3] - 0.02)
     chains = tunnel_chains(cpoly, spring_c)
+    fl = {"corona": 1.0, "der": 1.0, "izq": 1.0, "ayudas": 1.0} | (o.f_lado or {})
+    if any(v != 1 for v in fl.values()):
+        for k, t in (("corona", "corona"), ("izq", "hastial izquierdo"), ("der", "hastial derecho"), ("ayudas", "ayudas (solo carga)")):
+            lg.add("5. Contorno — familias de juntas", f"Factor por juntas, {t}", "f_j", fl[k], "", "ángulo entre la junta y el contorno; criterio editable")
     contour_pts = []
     if "corona" in chains:
         ch = chains["corona"]
-        n = max(2, math.ceil(ch.length / S_cor) + 1)
+        n = max(2, math.ceil(ch.length / (S_cor * fl["corona"])) + 1)
         for x, y, tx, ty in sample_chain(ch, n, True):
-            add_face_hole("Corona", x, y, ty * math.sin(gam), -tx * math.sin(gam), Bp_cor, ch.length / (n - 1))
+            add_face_hole("Corona", x, y, ty * math.sin(gam), -tx * math.sin(gam), Bp_cor, ch.length / (n - 1), fc=fl["corona"])
             contour_pts.append((x, y))
     if "piso" in chains:
         ch = chains["piso"]
@@ -340,10 +347,10 @@ def run_avance(section, rock: Rock, drill: Drill, exm: Explosive, exc: Explosive
     for side in ("der", "izq"):
         if side in chains:
             ch = chains[side]
-            n_int = max(0, math.ceil(ch.length / S_h) - 1)
+            n_int = max(0, math.ceil(ch.length / (S_h * fl[side])) - 1)
             for x, y, tx, ty in sample_chain(ch, n_int, False):
                 add_face_hole("Hastiales", x, y, ty * math.sin(gam), -tx * math.sin(gam), Bp_h,
-                              ch.length / (n_int + 1))
+                              ch.length / (n_int + 1), fc=fl[side])
                 contour_pts.append((x, y))
     cun = None
     if o.cuneta:
@@ -378,7 +385,7 @@ def run_avance(section, rock: Rock, drill: Drill, exm: Explosive, exc: Explosive
         dx, dy = x - xc, y - yc
         z = "Ayuda de corona" if dy >= abs(dx) * 0.8 else "Ayuda de arrastre" if -dy >= abs(dx) * 0.8 \
             else "Ayuda de hastiales"
-        add_face_hole(z, x, y, 0.0, 0.0, Bprod, o.SB_prod * Bprod)
+        add_face_hole(z, x, y, 0.0, 0.0, Bprod, o.SB_prod * Bprod, fc=fl.get("ayudas", 1.0))
     res.holes = finalize_holes(rows, ZONES)
     charge_warnings(res)
     res.zone_order = [z for z in ZONES if z in set(res.holes.zona)]

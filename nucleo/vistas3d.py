@@ -12,6 +12,33 @@ def agregar_fallas(f, fallas, rumbo, a, b, op=.35):
         E.plano(f, k["nv"], k["p"], a, b, COL_F[i % len(COL_F)], op, f"{k['n']} {k['d']:.0f}/{k['a']:03.0f}", k["e"], texto=f"{k['n']}: {k['e']:.2f} m de espesor")
 
 
+def planos_en_malla(f, fallas, m, a, b, op=.35):
+    """Fallas sobre la vista 3D general de cualquier labor; si la chimenea es inclinada, giran con la escena."""
+    from core.viz import _tilt_fig
+    g = E.nueva(id="tmp")
+    agregar_fallas(g, fallas, m, a, b, op)
+    if m.giro:
+        _tilt_fig(g, m.giro)
+    f.add_traces(list(g.data))
+
+
+def cajon(holes, margen=1.0):
+    P = np.array([(r.X0 + r.ux * s, r.Y0 + r.uy * s, r.Z0 + r.uz * s) for _, r in holes.iterrows() for s in (0, r.L)])
+    return tuple(P.min(0) - margen), tuple(P.max(0) + margen)
+
+
+def cargas_ajustadas(f, H, cambia, giro=0.0):
+    """Resalta los taladros con aviso o ajuste."""
+    from core.viz import _tilt_fig
+    g = E.nueva(id="tmp")
+    T = [tuple((r.X0 + r.ux * s, r.Y0 + r.uy * s, r.Z0 + r.uz * s) for s in (a, b)) for _, r in H[H.id.isin(cambia)].iterrows() for a, b, _ in r.cargas]
+    if T:
+        E.tramos(g, T, "#e8590c", 7, "Carga con aviso o ajuste")
+        if giro:
+            _tilt_fig(g, giro)
+        f.add_traces(list(g.data))
+
+
 def _limites(ol, L, m=1.2):
     return (ol[:, 0].min() - m, 0, ol[:, 1].min() - m), (ol[:, 0].max() + m, L, ol[:, 1].max() + m)
 

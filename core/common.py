@@ -494,13 +494,16 @@ def relief_row(x, y, d_mm, X0, Y0, Z0, u, L):
     return dict(x=x, y=y, d_mm=d_mm, X0=X0, Y0=Y0, Z0=Z0, ux=u[0], uy=u[1], uz=u[2], L=L)
 
 
-def summary_common(res: Result, vol, rho_r, cost=None, extra=None):
-    h = res.holes
+def summary_common(res: Result, vol, rho_r, cost=None, extra=None, holes=None, f_perf=1.0):
+    """Resumen de UNA voladura. holes: taladros que se disparan en ella (None = todos los dibujados, con sus vacíos).
+    f_perf: parte de la perforación que le toca cuando un taladro largo se dispara por tramos (altura del tramo / longitud)."""
+    h = res.holes if holes is None else holes
+    relief = res.relief if holes is None else None
     n = len(h)
     kg = float(h.kg.sum()) if n else 0.0
-    drill = float(h.L.sum()) + (float(res.relief.L.sum()) if res.relief is not None and len(res.relief) else 0.0)
+    drill = f_perf * (float(h.L.sum()) + (float(relief.L.sum()) if relief is not None and len(relief) else 0.0))
     out = {"N° taladros cargados": n,
-           "N° taladros vacíos": 0 if res.relief is None else len(res.relief),
+           "N° taladros vacíos": 0 if relief is None else len(relief),
            "Volumen roto (m³)": vol, "Tonelaje roto (t)": vol * rho_r,
            "Explosivo total (kg)": kg,
            "Factor de carga (kg/m³)": kg / vol if vol > 0 else np.nan,

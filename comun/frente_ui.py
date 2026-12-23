@@ -21,16 +21,12 @@ def reglas():
     return frente.Reglas(**{k: ss.get(f"rg_{k}", getattr(d, k)) for k in d.__dataclass_fields__})
 
 
-def factor_corona():
-    return float(ss.get("rg_k_corona", 1.0)) if ss.get("rg_activas", True) else 1.0
-
-
-def aplicar(res, cost):
+def aplicar(res, cost, F=None, m=None):
     """Aplica las reglas a la malla antes de calcular energía, secuencia y PDF. Devuelve lo que cambió."""
-    F, R, rumbo = es.fallas(), reglas(), mz.datos()["rumbo"]
+    F, R, rumbo = es.fallas() if F is None else F, reglas(), m or mz.datos()["rumbo"]
     if not F:
         return None
-    H, T, av = frente.ajustar(res.holes, F, rumbo, R)
+    H, T, av = frente.ajustar(res.holes, F, rumbo, R, res.p.get("f_lado"))
     antes = res.holes.copy()
     o = dict(tabla=T, avisos=av, antes=antes, guias=0, kg0=float(antes.kg.sum()), kg1=float(H.kg.sum()))
     if not R.activas:
@@ -41,8 +37,15 @@ def aplicar(res, cost):
         rel = pd.DataFrame(G)
         res.relief = rel if res.relief is None or not len(res.relief) else pd.concat([res.relief, rel], ignore_index=True)
     o["guias"] = len(G)
-    _resumen(res.summary, o["kg1"] - o["kg0"], sum(g["L"] for g in G), len(G), cost)
-    fase = "8. Fallas en el frente"
+    d_vol = o["kg1"] - o["kg0"]
+    if res.labor == "Producción":                          # el resumen es de una sola voladura
+        ids = en.blast_holes(res, "voladura").id
+        d_vol = float(H.kg[H.id.isin(ids)].sum() - antes.kg[antes.id.isin(ids)].sum())
+        for k, z in (("Explosivo de toda la malla dibujada (kg)", H.grupo >= 0), ("Chimenea slot: explosivo (kg)", H.grupo < 0)):
+            if k in res.summary:
+                res.summary[k] += float(H.kg[z].sum() - antes.kg[z].sum())
+    _resumen(res.summary, d_vol, sum(g["L"] for g in G) * res.p.get("f_perf", 1.0), len(G), cost)
+    fase = "8. Fallas en el frente" if m is None else "8. Fallas en la labor"
     res.log.add(fase, "Fallas consideradas", "N°", len(F), "", ", ".join(f"{f['n']} {f['d']:.0f}/{f['a']:03.0f}" for f in F))
     res.log.add(fase, "Taladros con cambio de carga", "N°", int((T["Antes (kg)"] != T["Después (kg)"]).sum()) if len(T) else 0, "",
                 f"margen {R.margen:.2f} m; contorno × {R.f_contorno:g} a menos de {R.dist_contorno:.2f} m")
@@ -121,6 +124,24 @@ def _dibujo(res, F, holes, y=0.0, mapa=None):
     return f
 
 
+def reglas_ui():
+    R = frente.Reglas()
+    with st.expander("Reglas de ajuste (editables)"):
+        st.caption("Son criterios prácticos por validar en tu mina, no normas. El factor 0.6 del contorno sale de un solo caso "
+                   "(0.12 kg/m en zona de cizalla contra 0.20 kg/m en el resto).")
+        st.toggle("Aplicar los ajustes a la malla", value=True, key="rg_activas")
+        c = st.columns(3)
+        c[0].number_input("Material inerte a cada lado de la falla (m)", 0.0, 1.0, R.margen, 0.05, key="rg_margen")
+        c[1].number_input("Tramo mínimo de carga (diámetros)", 0.0, 30.0, R.tramo_min, 1.0, key="rg_tramo_min")
+        c[2].number_input("Falla casi paralela si el ángulo es menor a (°)", 2.0, 30.0, R.ang_paralela, 1.0, key="rg_ang_paralela")
+        c[0].number_input("Influencia en el contorno (m)", 0.0, 3.0, R.dist_contorno, 0.05, key="rg_dist_contorno")
+        c[1].number_input("Factor de carga del contorno cercano", 0.2, 1.0, R.f_contorno, 0.05, key="rg_f_contorno")
+        c[2].toggle("También en el cuele", value=False, key="rg_en_cuele",
+                    help="Quitar carga en el cuele puede hacer fallar el disparo; lo normal es moverlo.")
+        c[2].toggle("Taladros guía sin carga", value=False, key="rg_guias",
+                    help="Entre los taladros de contorno vecinos a la falla.")
+
+
 def pestana_fallas(res, rock, emap, e0, aj):
     F, fam, m = es.fallas(), es.familias(), mz.datos()
     c1, c2 = st.columns([1, 2], vertical_alignment="bottom")
@@ -130,21 +151,7 @@ def pestana_fallas(res, rock, emap, e0, aj):
         st.info("Todavía no hay fallas. Agrégalas en «Discontinuidades y fallas» y aquí verás qué taladros cruzan, el ajuste "
                 "propuesto y la energía que se pierde al otro lado.")
     else:
-        R = frente.Reglas()
-        with st.expander("Reglas de ajuste (editables)"):
-            st.caption("Son criterios prácticos por validar en tu mina, no normas. El factor 0.6 del contorno sale de un solo caso "
-                       "(0.12 kg/m en zona de cizalla contra 0.20 kg/m en el resto).")
-            st.toggle("Aplicar los ajustes a la malla", value=True, key="rg_activas")
-            c = st.columns(3)
-            c[0].number_input("Material inerte a cada lado de la falla (m)", 0.0, 1.0, R.margen, 0.05, key="rg_margen")
-            c[1].number_input("Tramo mínimo de carga (diámetros)", 0.0, 30.0, R.tramo_min, 1.0, key="rg_tramo_min")
-            c[2].number_input("Falla casi paralela si el ángulo es menor a (°)", 2.0, 30.0, R.ang_paralela, 1.0, key="rg_ang_paralela")
-            c[0].number_input("Influencia en el contorno (m)", 0.0, 3.0, R.dist_contorno, 0.05, key="rg_dist_contorno")
-            c[1].number_input("Factor de carga del contorno cercano", 0.2, 1.0, R.f_contorno, 0.05, key="rg_f_contorno")
-            c[2].toggle("También en el cuele", value=False, key="rg_en_cuele",
-                        help="Quitar carga en el cuele puede hacer fallar el disparo; lo normal es moverlo.")
-            c[2].toggle("Taladros guía sin carga", value=False, key="rg_guias",
-                        help="Entre los taladros de contorno vecinos a la falla.")
+        reglas_ui()
         if aj:
             c = st.columns(3)
             c[0].metric("Taladros con aviso o ajuste", len(aj["tabla"]))
@@ -197,12 +204,7 @@ def pestana_fallas(res, rock, emap, e0, aj):
                                 "Ajuste RMR": e["pts"], "Ángulo con la corona (°)": None if e["corona"] is None else round(e["corona"]),
                                 "Ángulo con los hastiales (°)": None if e["hastial"] is None else round(e["hastial"]), "Motivo": e["txt"]}
                                for e in E]), hide_index=True, width="stretch")
-    malas = [e["nombre"] for e in E if e["pts"] <= -10]
-    st.slider("Factor sobre el espaciamiento de la corona", 0.70, 1.0, 1.0, 0.05, key="rg_k_corona",
-              help="Multiplica la K de la corona (S = K·Ø). No actúa con el criterio de Konya ni sin voladura controlada.")
-    if malas and factor_corona() > 0.85:
-        st.info(f"{', '.join(malas)} es desfavorable para esta dirección de avance. Un espaciamiento de corona más cerrado "
-                "(por ejemplo, factor 0.85) suele dejar un contorno más limpio. El valor es un punto de partida mío: ajústalo con tus disparos.")
+    st.caption("El efecto de las familias en la malla está en la pestaña «Juntas en la malla».")
 
 
 def _cuele(res, F, rumbo):
@@ -220,6 +222,8 @@ def _cuele(res, F, rumbo):
     elif x is None:
         st.warning(f"Una falla atraviesa el arranque y no hay sitio para esquivarla moviéndolo de lado (hasta ±{lim:.2f} m). "
                    "Prueba otra altura del cuele o un cuele más compacto.")
+    elif res.p.get("selective"):
+        st.warning(f"Una falla atraviesa el arranque. Quedaría libre en x = {x:+.2f} m, pero en la voladura selectiva el cuele lo ubica el orden de disparo.")
     else:
         c1, c2 = st.columns([3, 1], vertical_alignment="center")
         c1.warning(f"Una falla atraviesa el arranque. Queda libre en x = {x:+.2f} m.")

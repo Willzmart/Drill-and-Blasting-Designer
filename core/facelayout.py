@@ -67,14 +67,28 @@ def tunnel_chains(poly: Polygon, springline: float, floor_tol=0.03):
     return chains
 
 
-def uniform_contour(poly: Polygon, offset: float, S: float):
-    """Taladros de contorno equiespaciados (labores verticales). Devuelve (x, y, nx, ny)."""
+def uniform_contour(poly: Polygon, offset: float, S: float, f=None):
+    """Taladros de contorno equiespaciados (labores verticales). Devuelve (x, y, nx, ny).
+
+    f(nx, ny): factor sobre S según la normal de la pared (juntas); None = espaciamiento uniforme."""
     cp = orient(poly.buffer(-offset, join_style=2), 1.0) if offset > 0 else poly
     ls = LineString(cp.exterior.coords)
     n = max(4, math.ceil(ls.length / S))
+    ts = [i * ls.length / n for i in range(n)]
+    if f is not None:                              # se reparte la "longitud en espaciamientos" ∫ds/(S·f)
+        c, s0, ac, junto = list(ls.coords), [0.0], [0.0], False
+        for a, b in zip(c, c[1:]):
+            d = math.dist(a, b)
+            if d > 1e-9:
+                k = f((b[1] - a[1]) / d, -(b[0] - a[0]) / d)
+                junto |= k != 1
+                s0.append(s0[-1] + d)
+                ac.append(ac[-1] + d / (S * k))
+        if junto:
+            n = max(4, math.ceil(ac[-1] - 1e-9))
+            ts = [float(t) for t in np.interp([i * ac[-1] / n for i in range(n)], ac, s0)]
     out = []
-    for i in range(n):
-        t = i * ls.length / n
+    for t in ts:
         p = ls.interpolate(t)
         p2 = ls.interpolate((t + 0.01) % ls.length)
         tx, ty = p2.x - p.x, p2.y - p.y

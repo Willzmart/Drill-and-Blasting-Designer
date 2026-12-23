@@ -16,14 +16,22 @@ from nucleo import vistas3d
 from vistas.dibujo import ver
 from vistas.comun import metric_row, veredicto
 
-COLS = ["Buzamiento (°)", "Dir. buzamiento (°)", "Persistencia (m)", "Abertura (mm)"]
+COLS = ["Buzamiento (°)", "Dir. buzamiento (°)", "Persistencia (m)", "Abertura (mm)", "Espaciamiento (m)"]
+
+
+def _ejemplo() -> pd.DataFrame:
+    """Los datos sintéticos de siempre, con un espaciamiento también sintético por familia (40, 30 y 20 filas)."""
+    d = pd.DataFrame(es.datos_ejemplo(), columns=COLS[:4])
+    d[COLS[4]] = [round(([.6] * 40 + [.8] * 30 + [.5] * 20)[i] * (.85 + .1 * (i % 4)), 2) for i in range(len(d))]
+    return d
+
 RELLENOS = ["Ninguno", "Duro < 5 mm", "Duro > 5 mm", "Blando < 5 mm", "Blando > 5 mm"]
 
 
 def _datos() -> pd.DataFrame:
     ss = st.session_state
     if "disc_df" not in ss:
-        ss.disc_df = pd.DataFrame(es.datos_ejemplo(), columns=COLS)
+        ss.disc_df = _ejemplo()
     st.caption("Una fila por discontinuidad medida en el mapeo. Puedes editar, pegar desde Excel o cargar un CSV. "
                "Los datos iniciales son sintéticos (3 familias) para probar la app.")
     c1, c2, c3 = st.columns(3)
@@ -33,26 +41,30 @@ def _datos() -> pd.DataFrame:
         ss.disc_df = pd.DataFrame(columns=COLS, dtype=float)
         ss.disc_v = ss.get("disc_v", 0) + 1
     if c3.button("Datos de ejemplo", width="stretch"):
-        ss.disc_df = pd.DataFrame(es.datos_ejemplo(), columns=COLS)
+        ss.disc_df = _ejemplo()
         ss.disc_v = ss.get("disc_v", 0) + 1
     if arch is not None and ss.get("disc_arch") != arch.file_id:
         ss.disc_arch = arch.file_id
         try:
             raw = pd.read_csv(io.StringIO(arch.getvalue().decode("utf-8", "ignore")), sep=None, engine="python")
-            raw = raw.iloc[:, :4]
-            for _ in range(4 - raw.shape[1]):
+            raw = raw.iloc[:, :5]
+            for _ in range(5 - raw.shape[1]):
                 raw[f"extra{_}"] = None
             raw.columns = COLS
             ss.disc_df = raw.apply(pd.to_numeric, errors="coerce")
             ss.disc_v = ss.get("disc_v", 0) + 1
             st.success(f"{len(raw)} registros cargados. Columnas esperadas: buzamiento, dirección (o rumbo), "
-                       "persistencia (m), abertura (mm).")
+                       "persistencia (m), abertura (mm), espaciamiento (m).")
         except Exception as e:  # noqa: BLE001
             st.error(f"No se pudo leer el archivo: {e}")
+    v = ss.get("_tablas", {}).get("disc")                       # proyectos guardados antes de tener esta columna
+    if v is not None and COLS[4] not in v.get("ultimo", v["base"]):
+        v["ultimo"] = v.get("ultimo", v["base"]).assign(**{COLS[4]: float("nan")})
+        v["base"], v["visita"] = v["ultimo"], -1
     rot = "Rumbo (°)" if formato.startswith("Rumbo") else COLS[1]
     df = tabla_viva("disc", lambda: ss.disc_df, ss.get("disc_v", 0), num_rows="dynamic", width="stretch",
                     column_config={c: st.column_config.NumberColumn(rot if c == COLS[1] else c, min_value=0.0) for c in COLS})
-    ej = pd.DataFrame(es.datos_ejemplo(), columns=COLS)
+    ej = _ejemplo()
     ss.fam_ejemplo = len(df) == len(ej) and bool((df[COLS[:2]].to_numpy(float) == ej[COLS[:2]].to_numpy(float)).all())
     if formato.startswith("Rumbo"):
         df["Dir. buzamiento (°)"] = df["Dir. buzamiento (°)"].apply(lambda r: es.rumbo_a_dipdir(r) if pd.notna(r) else r)
@@ -100,11 +112,13 @@ def render():
     dips, dds = df[COLS[0]].tolist(), df[COLS[1]].tolist()
     pers = pd.to_numeric(df[COLS[2]], errors="coerce").tolist()
     abert = pd.to_numeric(df[COLS[3]], errors="coerce").tolist()
+    esp = pd.to_numeric(df[COLS[4]], errors="coerce").tolist()
 
     fams, etiq = es.identificar_familias(dips, dds, n_fam)
     for j, f in enumerate(fams):
         f.persistencia = es.resumen_familia(etiq, pers, j)
         f.abertura = es.resumen_familia(etiq, abert, j)
+        f.espaciamiento = es.resumen_familia(etiq, esp, j)
 
     with t2:
         c1, c2, c3 = st.columns(3)
@@ -125,18 +139,21 @@ def render():
                           "K Fisher": round(float(f.k_fisher), 1), "Cono 95 % (°)": round(f.cono_95, 1),
                           "Persistencia (m)": None if f.persistencia is None else round(f.persistencia, 1),
                           "Abertura (mm)": None if f.abertura is None else round(f.abertura, 2),
+                          "Espaciamiento (m)": None if f.espaciamiento is None else round(f.espaciamiento, 2),
                           "Relleno": "Ninguno", "φ (°)": None})
         tabla = pd.DataFrame(filas)
         for i, f in enumerate(fams):
             tabla.loc[i, "φ (°)"] = es.phi_sugerido(f.abertura or 0.0)[0]
+        tabla["Espaciamiento (m)"] = pd.to_numeric(tabla["Espaciamiento (m)"])
         base = tabla
-        tabla = tabla_viva("fam", lambda: base, (n_fam, dips, dds, [str(x) for x in pers + abert]), width="stretch", hide_index=True,
+        tabla = tabla_viva("fam", lambda: base, (n_fam, dips, dds, [str(x) for x in pers + abert + esp]), width="stretch", hide_index=True,
                                disabled=["Familia", "N", "K Fisher", "Cono 95 % (°)"],
                                column_config={"Relleno": st.column_config.SelectboxColumn("Relleno", options=RELLENOS)})
         for i, f in enumerate(fams):
             f.dip, f.dipdir = float(tabla.loc[i, "Buz. (°)"]), float(tabla.loc[i, "Dir. buz. (°)"])
             f.persistencia = tabla.loc[i, "Persistencia (m)"]
             f.abertura = tabla.loc[i, "Abertura (mm)"]
+            f.espaciamiento = tabla.loc[i, "Espaciamiento (m)"]
             f.relleno = tabla.loc[i, "Relleno"] or "Ninguno"
             sug, txt = es.phi_sugerido(0.0 if pd.isna(f.abertura) else f.abertura, f.relleno)
             f.phi = float(tabla.loc[i, "φ (°)"]) if pd.notna(tabla.loc[i, "φ (°)"]) else sug
@@ -145,11 +162,12 @@ def render():
             if pd.notna(f.abertura) and (f.abertura > 5 or f.relleno.startswith("Blando")):
                 st.warning(f"{f.nombre}: abierta o con relleno blando → {f.phi_nota}. Revisa el φ usado.")
         ss.familias = fams
-        ss.fam_frente = [dict(nombre=f.nombre, dip=f.dip, dipdir=f.dipdir, phi=float(f.phi), relleno=f.relleno,
+        ss.fam_frente = [dict(nombre=f.nombre, n=int(f.n), espaciamiento=float(f.espaciamiento) if pd.notna(f.espaciamiento) and f.espaciamiento > 0 else None, dip=f.dip, dipdir=f.dipdir, phi=float(f.phi), relleno=f.relleno,
                               persistencia=None if pd.isna(f.persistencia) else float(f.persistencia),
                               abertura=None if pd.isna(f.abertura) else float(f.abertura)) for f in fams]
         st.caption("Fricción sugerida (editable): cerrada 35°, 0.1–1 mm 31°, 1–5 mm 27°, > 5 mm o relleno blando ≤ 18°. "
-                   "Es una regla práctica: reemplázala con ensayos de corte o con Barton-Bandis.")
+                   "Es una regla práctica: reemplázala con ensayos de corte o con Barton-Bandis. El espaciamiento es el perpendicular "
+                   "entre juntas de la misma familia: lo usa la malla de perforación.")
 
         en3d(ss.fam_frente)
         st.subheader("Condición de juntas para el RMR")

@@ -432,6 +432,7 @@ def seccion_macizo():
     fila(("tal", "Ángulo del talud (°)"), ("Ht", "Altura del talud (m)"), ("phj", "Fricción de juntas (°)"), ("cj", "Cohesión de juntas (kPa)"), ("cap", "Capacidad por perno (kN)"), ("fso", "FS objetivo"))
     if o:
         st.markdown("| Mecanismo | FS | Sostenimiento |\n|:--|--:|:--|\n" + "\n".join(f"| {a} | {b} | {c} |" for a, b, c in o))
+    st.page_link(ss._pags["taludes"], label="Diseñar el sostenimiento completo del talud (agua, sismo, cuñas, circular)", icon=":material/arrow_forward:")
     st.caption("Prefactibilidad: supone juntas continuas, talud seco y sin grieta de tracción. La cuña se evalúa solo con fricción y no se dimensiona su sostenimiento.")
 
 
@@ -473,6 +474,7 @@ def seccion_salida():
     with st.expander("Ajustar K y n con tus registros"):
         st.text_area("Una fila por registro: distancia (m), carga por retardo (kg), PPV (mm/s)", key="reg", placeholder="250 480 21,5")
         st.button("Ajustar ley", on_click=_ley)
+    st.page_link(ss._pags["vibsup"], label="Varios puntos, onda elemental y onda aérea", icon=":material/arrow_forward:")
     st.subheader("Proyecciones", anchor=False)
     st.write(f"En una voladura bien controlada el alcance estimado es de **{fx(R.proy.banco, 0)} m**. Si hay bocazo o efecto cráter puede llegar a **{fx(R.proy.crater, 0)} m** "
              f"(fragmentos de {fx(R.proy.roca * 100, 0)} cm). No es el radio de evacuación.")

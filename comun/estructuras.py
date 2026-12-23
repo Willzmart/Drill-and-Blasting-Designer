@@ -57,7 +57,7 @@ def editor_fallas():
     ss, C = st.session_state, st.column_config
     st.caption("Una fila por falla. La posición es un punto por donde pasa el plano: **x** a la derecha del eje mirando el "
                "frente, **z** altura sobre el piso y **profundidad** 0 si se ve en el frente (o los metros por delante si la "
-               "detectó un sondaje).")
+               "detectó un sondaje). Vale para galerías y rampas; en chimenea, pique y producción la ubicas en la pestaña «Fallas» de cada malla.")
     with st.expander("Agregar una falla", expanded=not fallas()):
         c = st.columns(3)
         c[0].text_input(COL["n"], "", max_chars=16, key="nf_n", placeholder=f"F{len(fallas()) + 1}")

@@ -67,6 +67,7 @@ class SlotOptions:
     slot_w: float = 4.0             # cámara slot: dimensión a lo largo del tajeo (m)
     SB: float = 1.1
     B_override: float | None = None
+    juntas: object | None = None    # nucleo.juntas.Cierre (ejes de la sección del slot)
 
 
 def run_slot(rock: Rock, ex: Explosive, o: SlotOptions, cost=None) -> Result:
@@ -136,6 +137,9 @@ def run_slot(rock: Rock, ex: Explosive, o: SlotOptions, cost=None) -> Result:
             return cs, ts
         mode_txt = f"{max(2, o.n_tramos)} cargas con tacos intermedios de {o.T_inter:.1f} m"
 
+    ju = o.juntas
+    fa, fcj = (ju.fa, ju.fc) if ju else (1.0, None)
+
     def hole(z, x, y, B, S, Th, qq=None):
         cs, ts = charge(Th)
         if qq:
@@ -188,22 +192,29 @@ def run_slot(rock: Rock, ex: Explosive, o: SlotOptions, cost=None) -> Result:
     per = vs.polygon.buffer(-o.offset, join_style=2).length
     if not o.kind.startswith("Circular"):
         cS = per / (4 * math.ceil(per / (4 * cS)))   # esquinas y lados simétricos (cuadradores)
-    cont, cpoly = uniform_contour(vs.polygon, o.offset, cS * 1.001)
+    cont, cpoly = uniform_contour(vs.polygon, o.offset, cS * 1.001, fcj)
     for (x, y, nx_, ny_) in cont:
         if opening is not None and opening.buffer(0.15).contains(Point(x, y)):
             continue
-        hole("Contorno", x, y, Bd, cS, o.T_collar)
+        fk = fcj(nx_, ny_) if fcj else 1.0
+        hole("Contorno", x, y, Bd, cS * fk, o.T_collar, q * fk if ju else None)
+        if ju:
+            rows[-1]["f_junta"] = fk
+    Bd *= fa                                   # cierre por juntas: malla × fa y carga × fa²
+    q_dz = q * ju.fq if ju else None
+    if ju:
+        lg.add(F1, "Cierre por juntas en destroza", "f_a", fa, "", f"burden y espaciamiento × f_a; carga lineal × {ju.fq:.2f} para mantener el kg/m³")
     existing = [(r["x"], r["y"]) for r in rows]
     helpers = fill_helpers(vs.polygon, cpoly, opening.convex_hull if opening is not None else Point(0, 0).buffer(0.2),
                            existing, [(r["x"], r["y"]) for r in rel], Bd, o.SB, max(Bd, 0.3))
     for (x, y) in helpers:
-        hole("Destroza", x, y, Bd, o.SB * Bd, o.T_collar)
+        hole("Destroza", x, y, Bd, o.SB * Bd, o.T_collar, q_dz)
     lg.add(F1, "Taladros cargados / vacíos", "N", f"{len(rows)} / {len(rel)}", "",
            "plantilla del curso: arranque 4 + ayudas 8 + cuadradores 8 = 20 cargados, 2–3 vacíos (2 × 2 m)")
     lg.add(F3, "Modo de voladura", "—", o.blast, "", mode_txt)
     # cámara slot (ensanche)
     if o.widen:
-        Bw = o.B_override or Bk
+        Bw = (o.B_override or Bk) * fa
         Sw = o.SB * Bw
         lg.add("2b. Ensanche a cámara slot", "Dimensiones", "—", f"{o.slot_len:.1f} × {o.slot_w:.1f} m", "",
                "plantilla de la sesión 8")
@@ -218,7 +229,7 @@ def run_slot(rock: Rock, ex: Explosive, o: SlotOptions, cost=None) -> Result:
             for y in ys:
                 if keep_out.contains(Point(x, y)):
                     continue
-                hole("Cámara slot", x, y, Bw, Sw, 0.7 * Bw)
+                hole("Cámara slot", x, y, Bw, Sw, 0.7 * Bw, q_dz)
                 nw += 1
         lg.add("2b. Ensanche a cámara slot", "Taladros del ensanche", "N", nw, "")
     res.holes = finalize_holes(rows, order)
@@ -242,9 +253,10 @@ def run_slot(rock: Rock, ex: Explosive, o: SlotOptions, cost=None) -> Result:
     vol = vs.area * (o.tramo if o.blast.startswith("Por tramos") else L)
     if o.widen:
         vol += max(o.slot_len * o.slot_w - vs.area, 0) * (o.tramo if o.blast.startswith("Por tramos") else L)
+    res.p["f_perf"] = min(1.0, o.tramo / L) if o.blast.startswith("Por tramos") else 1.0    # la perforación se reparte entre tramos
     kg = float(res.holes.kg.sum()) + o.booster_kg * sum(len(c) for c in res.holes.cargas)
     drill_m = float(res.holes.L.sum() + res.relief.L.sum())
-    res.summary = summary_common(res, vol, rock.rho, cost, extra={"Volumen por voladura (m³)": vol})
+    res.summary = summary_common(res, vol, rock.rho, cost, extra={"Volumen por voladura (m³)": vol}, f_perf=res.p["f_perf"])
     res.summary["Explosivo total (kg)"] = kg
     res.summary["Factor de carga (kg/m³)"] = kg / vol if vol else np.nan
     res.summary["Factor de carga (g/t)"] = 1000 * kg / (vol * rock.rho) if vol else np.nan
@@ -264,7 +276,7 @@ def run_slot(rock: Rock, ex: Explosive, o: SlotOptions, cost=None) -> Result:
     res.scene3d = dict(kind="vertical", outline=outline, up=not down, advance=o.tramo, length=Ltot)
     if o.dip_deg < 89.99:
         raise_dip_log(res, o.dip_deg, Ltot, "largos")
-    res.frag = dict(B=Bd, S=o.SB * Bd, q=q, Lc=max((o.tramo if o.blast.startswith("Por tramos") else L) - 0.5, 0.2),
+    res.frag = dict(B=Bd, S=o.SB * Bd, q=q_dz or q, Lc=max((o.tramo if o.blast.startswith("Por tramos") else L) - 0.5, 0.2),
                     H=o.tramo if o.blast.startswith("Por tramos") else L, d_mm=o.D1_mm, W=o.alpha * L,
                     rws=ex.rws * 100, modo="verificar", min_dim=vs.min_dim, ratio=3.0, B_limit=Bd, zona="destroza")
     P["vol"] = vol

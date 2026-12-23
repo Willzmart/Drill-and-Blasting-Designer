@@ -139,6 +139,8 @@ class ProdOptions:
     cord: bool = True
     cord_gm: float = 5.0
     exc: Explosive | None = None  # explosivo (cartucho) de contorno
+    juntas: object | None = None       # nucleo.juntas.Cierre en el plano de la vista (malla y recortes)
+    juntas_slot: object | None = None  # nucleo.juntas.Cierre en los ejes de la sección del slot
 
 
 def _burden(o: ProdOptions, rock: Rock, ex: Explosive, L, q, f, log, fase):
@@ -253,6 +255,19 @@ def _run(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
             return S_
         return o.SB * B
 
+    ju = o.juntas
+
+    def cerrar(B):
+        """Cierre por juntas aprobado: malla × fa y carga lineal × fq, que conserva el kg/m³."""
+        nonlocal q
+        if not ju or ju.fa >= 1:
+            return B
+        q *= ju.fq
+        lg.add(fase, "Cierre por juntas", "f_a", ju.fa, "", "burden y espaciamiento × f_a")
+        lg.add(fase, "Carga lineal con la malla cerrada", "q", q, "kg/m",
+               f"mantiene el consumo; equivale a Ø {o.D_mm * math.sqrt(ju.fq):.0f} mm a columna llena, o a desacoplar la carga")
+        return B * ju.fa
+
     def charge_column(L, B, bottom=True, plug=0.0, decks=False):
         T = o.k_T * (0.7 * B if konya else max(10 * D, min(0.7 * B, 25 * D)))
         s_top, s_bot = T, L - plug
@@ -292,6 +307,7 @@ def _run(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
                f"ciega (puente de {o.toe_gap:.2f} m sobre la labor inferior)", "", "")
         Bm, B = _burden(o, rock, ex, L, q, o.f, lg, fase)
         B = min(B, o.B_override) if o.B_override else B
+        B = cerrar(B)
         if o.B_override and o.B_override > Bm:
             res.warnings.append("El burden impuesto supera la piedra máxima; se usa la práctica.")
         S = spacing(B, L)
@@ -351,7 +367,7 @@ def _run(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
             res.warnings.append(f"Pivote a {ds.pivot_h:.2f} m del piso: lo habitual es 1.3–1.5 m.")
         Lavg = 0.5 * (math.hypot(AV / 2, z_hi + o.drift_h - dp[1]) + max(z_hi, abs(z_lo), 1.0))
         Bm, B = _burden(o, rock, ex, Lavg, q, o.f, lg, fase)
-        B = o.B_override if o.B_override else B
+        B = cerrar(o.B_override if o.B_override else B)
         if not (1.2 <= B <= 1.8):
             res.warnings.append(f"Separación entre secciones B = {B:.2f} m fuera del rango típico 1.2–1.8 m (LJ).")
         S_toe = o.SB * B
@@ -520,6 +536,7 @@ def _run(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
         J = 0.3
         Bm, B = _burden(o, rock, ex, Hb, q, o.f, lg, fase)
         B = min(B, o.B_override) if o.B_override else B
+        B = cerrar(B)
         J = 0.3 * B
         L = Hb + J
         S = spacing(B, Hb)
@@ -558,6 +575,7 @@ def _run(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
             L = hs / math.sin(inc)
             Bm, B = _burden(o, rock, ex, L, q, o.f, lg, fase)
             B = min(B, o.B_override) if o.B_override else B
+            B = cerrar(B)
             S = spacing(B, L)
             lg.add(fase, "Longitud del barreno inclinado", "L", L, "m", f"h/sen({o.incl_deg:.0f}°)")
             if L > 4.5:
@@ -588,6 +606,7 @@ def _run(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
             L = Lh
             Bm, B = _burden(o, rock, ex, L, q, o.f, lg, fase)
             B = min(B, o.B_override) if o.B_override else B
+            B = cerrar(B)
             S = spacing(B, L)
             lg.add(fase, "Longitud de barreno", "L", L, "m", "≤ varilla / brazo del jumbo")
             nz = max(1, int(Hf / B))
@@ -636,20 +655,25 @@ def _run(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
                     res.warnings.append("En este banqueo el techo ya está excavado (cara libre superior): el recorte "
                                         "del techo se diseña en la galería piloto (labor de avance).")
                 cpts = []
+                f_te, f_ha = (ju.fc(0.0, 1.0), ju.fc(1.0, 0.0)) if ju else (1.0, 1.0)
+                if ju:
+                    lg.add(Fc, "Factor por juntas (techo / hastiales)", "f_c", f"{f_te:.2f} / {f_ha:.2f}", "",
+                           "espaciamiento y carga del recorte")
                 if roof_c:
-                    nr = max(2, math.ceil((W - 2 * off) / Sc) + 1)
+                    nr = max(2, math.ceil((W - 2 * off) / (Sc * f_te)) + 1)
                     cpts += [("Recorte de techo", y, Hf - off) for y in np.linspace(-W / 2 + off, W / 2 - off, nr)]
                 if walls_c:
                     z0 = min(zs) if zs else 0.15
                     z1 = (Hf - off - Sc) if roof_c else max(zs) if zs else Hf - 0.15
-                    nw = max(1, math.ceil((z1 - z0) / Sc) + 1) if z1 > z0 else 1
+                    nw = max(1, math.ceil((z1 - z0) / (Sc * f_ha)) + 1) if z1 > z0 else 1
                     for yw in (-W / 2 + off, W / 2 - off):
                         cpts += [("Recorte de hastiales", yw, z) for z in np.linspace(z0, z1, nw)]
                 det_ = None
                 hc = []
                 gmax = len(zs) + 1
                 for zona, y, z in cpts:
-                    det = cartridge_column(L, Tc, q_c, exc, ex, o.contour_charge, o.n_bottom)
+                    fk = f_te if zona == "Recorte de techo" else f_ha
+                    det = cartridge_column(L, Tc, q_c * fk, exc, ex, o.contour_charge, o.n_bottom)
                     if det and det.get("warn") and det["warn"] not in res.warnings:
                         res.warnings.append(det["warn"])
                     if det and "cargas" in det:
@@ -657,9 +681,11 @@ def _run(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
                                                                  if det["nf"] else "")
                         det_ = det
                     else:
-                        cg, lab = [(Tc, L, q_c)], exc.label()
+                        cg, lab = [(Tc, L, q_c * fk)], exc.label()
                     rows.append(new_hole(zona, gmax + (zona == "Recorte de techo"), y, z, 0.0, y, z, (1, 0, 0), L, Tc,
-                                         cg, o.D_mm, lab, Bc, Sc, q_c, w_cart=exc.w_cart))
+                                         cg, o.D_mm, lab, Bc, Sc * fk, q_c * fk, w_cart=exc.w_cart))
+                    if ju:
+                        rows[-1]["f_junta"] = fk
                     if det and "cargas" in det:
                         rows[-1]["n_cart"] = det["nc"] + det["nf"]
                         rows[-1]["espaciadores"] = list(det["esp"])
@@ -752,16 +778,24 @@ def _run(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
     lg.add("3. Resultados", "Consumo específico", "CE", ce_gt, "g/t")
     if m in (PROD_METHODS[6], PROD_METHODS[7]) and not (150 <= ce_gt <= 330):
         res.warnings.append(f"Consumo de {ce_gt:.0f} g/t; LJ indica 200–260 g/t en corte y relleno.")
-    res.summary = summary_common(res, vol, rock.rho, cost, extra={"Volumen por voladura (m³)": vol})
+    # costos, taladros y perforación de una sola voladura, igual que el volumen; la chimenea slot se informa aparte
+    hb = res.holes[(res.holes.grupo >= 0) & (P["blast_all"] | (res.holes.grupo < o.rows_blast))]
+    P["f_perf"] = min(1.0, frag["H"] / o.height) if m == PROD_METHODS[3] else 1.0
+    lg.add("3. Resultados", "Perforación por voladura", "—", P["f_perf"] * float(hb.L.sum()), "m",
+           "taladros de la voladura" + (" × altura de la tajada / longitud del taladro" if P["f_perf"] < 1 else ""))
+    res.summary = summary_common(res, vol, rock.rho, cost, extra={"Volumen por voladura (m³)": vol}, holes=hb, f_perf=P["f_perf"])
     m_cd, m_es = res.p.get("cord_esp", (0.0, 0.0))
-    pvc_m = (res.p.get("domains") or {}).get("pvc_m", 0.0)
+    pvc_m = float(hb["pvc_m"].fillna(0).sum()) if "pvc_m" in hb else 0.0
     add_cord_cost(res.summary, m_cd, m_es, cost, vol, rock.rho,
                   extra_m=pvc_m, extra_cost=pvc_m * (cost or {}).get("pvc", 0.0),
                   extra_label="Tubo de PVC" if pvc_m else None)
     res.summary["Explosivo total (kg)"] = kg_blast
     res.summary["Factor de carga (kg/m³)"] = kg_blast / vol if vol else np.nan
     res.summary["Factor de carga (g/t)"] = ce_gt
-    res.summary["Explosivo de toda la malla dibujada (kg)"] = float(res.holes[res.holes.grupo >= 0].kg.sum())
+    todo = res.holes[res.holes.grupo >= 0]
+    res.summary["Taladros de toda la malla dibujada"] = len(todo)
+    res.summary["Perforación de toda la malla dibujada (m)"] = float(todo.L.sum())
+    res.summary["Explosivo de toda la malla dibujada (kg)"] = float(todo.kg.sum())
     if res.p.get("slot"):
         sl = res.p["slot"]
         res.summary["Chimenea slot: explosivo (kg)"] = sl["kg"]
@@ -806,7 +840,7 @@ def _add_slot(res, rock, ex, o: ProdOptions, rows, order, scene, lg, outline, li
     a_t = min(so.a, W)                          # dimensión transversal de la chimenea: no más que el tajeo
     widen = so.widen and W > a_t + 0.5
     so2 = _rep(so, a=a_t, kind=so.kind if a_t == so.a else "Rectangular", L=H, widen=widen, slot_len=W,
-               Lmax_ft=o.Lmax_ft, rod_ft=o.rod_ft, dip_deg=90.0)
+               Lmax_ft=o.Lmax_ft, rod_ft=o.rod_ft, dip_deg=90.0, juntas=o.juntas_slot)
     sr = run_slot(rock, ex, so2)
     thick = so2.slot_w if widen else so2.b
     xc = -thick / 2

@@ -1,5 +1,6 @@
 """Pruebas de las conexiones entre módulos."""
 import json
+import dataclasses
 import math
 
 import numpy as np
@@ -10,7 +11,7 @@ from core import energy as en
 from core.avance import AvanceOptions, Drill, run_avance
 from core.common import Rock, make_explosive
 from core.sections import GALLERY_TYPES, build_section
-from nucleo import dano, frente
+from nucleo import dano, frente, juntas
 
 FALLA = dict(n="F1", d=60.0, a=0.0, e=0.3, r=3, x=0.6, y=0.0, z=1.5, phi=20.0)
 
@@ -107,7 +108,7 @@ def _con_falla(at, **kw):
     return abrir("malla", at)
 
 
-@pytest.mark.parametrize("p", ["inicio", "macizo", "clasif", "disc", "malla", "vib", "tl", "labor", "superficie", "cargas", "pernos", "cimbras",
+@pytest.mark.parametrize("p", ["inicio", "macizo", "clasif", "disc", "malla", "vib", "tl", "labor", "superficie", "vibsup", "taludes", "cargas", "pernos", "cimbras",
                                "shotcrete", "madera", "altos", "mathews", "cable", "arcos"])
 def test_cada_pagina_abre(p):
     at = abrir(p)
@@ -325,9 +326,370 @@ def test_malla_y_dano_en_3d():
     assert at.radio(key="fr_ver").value == "Vista 3D"
 
 
+# ---------------------------------------------------------------- juntas en la malla
+def _fam(dip, dipdir, s=None, n=10, nombre="J1"):
+    return dict(nombre=nombre, dip=dip, dipdir=dipdir, n=n, espaciamiento=s)
+
+
+def test_angulos_de_las_juntas():
+    from nucleo import juntas
+    a = juntas.analizar([_fam(90, 0, .5)], 90)[0]                          # vertical y paralela al eje: paralela al hastial
+    assert a["corona"] == pytest.approx(90) and a["der"] == pytest.approx(0, abs=1e-6) and a["traza"] == pytest.approx(.5)
+    a = juntas.analizar([_fam(0, 0, .5)], 90)[0]                           # horizontal: paralela a la corona
+    assert a["corona"] == pytest.approx(0, abs=1e-6) and a["izq"] == pytest.approx(90)
+    assert juntas.analizar([_fam(90, 90, .5)], 90)[0]["paralela"]          # paralela al frente
+    a = juntas.analizar([_fam(90, 45, .5)], 90)[0]
+    assert a["traza"] == pytest.approx(.5 / math.sin(math.radians(45)))
+
+
+def test_propuesta_por_juntas():
+    from nucleo import juntas
+    p = juntas.proponer([_fam(90, 0, .7)], 90, 1.0, .5)
+    assert p.factor == dict(corona=1.0, izq=.7, der=.7) and p.f_ayudas == pytest.approx(.7) and p.avisos
+    assert juntas.proponer([_fam(90, 0, .3)], 90, 1.0, .5).f_ayudas == 1   # bloques ya pequeños
+    assert juntas.proponer([_fam(90, 0, 1.5)], 90, 1.0, .5).f_ayudas == 1  # más separadas que los taladros
+    assert juntas.proponer([_fam(90, 0)], 90, 1.0, .5).Js is None
+    assert [juntas.factor(a) for a in (10, 30, 50, 80, None)] == [.7, .8, .9, 1, 1]
+    assert juntas.lilly([_fam(60, 90, .3)], 90, .5) == (20, 40) and juntas.lilly([_fam(60, 270, .8)], 90, .5) == (50, 20)
+    assert juntas.lilly([_fam(60, 0)], 90, .5) == (None, 30)
+
+
+def test_factor_por_lado(malla):
+    rock, base = malla
+    con = run_avance(build_section(GALLERY_TYPES[0], 3.5, 3.5, 1.25), rock, Drill(), make_explosive("Emulnor 1000", '1 1/4" x 12"'),
+                     make_explosive("Emulnor 500", '1" x 12"'), AvanceOptions(f_lado=dict(corona=1, izq=1, der=.5)))
+    der = lambda r: r.holes[(r.holes.zona == "Hastiales") & (r.holes.x > 0)]
+    izq = lambda r: r.holes[(r.holes.zona == "Hastiales") & (r.holes.x < 0)]
+    assert len(der(con)) > len(der(base)) and len(izq(con)) == len(izq(base))
+    assert der(con).kg.mean() == pytest.approx(.5 * der(base).kg.mean()) and izq(con).kg.mean() == pytest.approx(izq(base).kg.mean())
+
+
+def test_las_familias_entran_a_la_malla():
+    at = abrir("malla")
+    k0, n0 = at.session_state["malla"]["kg"], at.session_state["malla"]["taladros"]
+    assert any("no toma en cuenta las juntas" in i.value for i in at.info)
+    abrir("disc", at)
+    assert all(f["espaciamiento"] for f in at.session_state["fam_frente"])
+    abrir("malla", at)
+    assert at.session_state["malla"]["kg"] == pytest.approx(k0)            # propone, pero no cambia nada sin aprobar
+    next(b for b in at.button if b.label == "Aplicar a la malla").click().run()
+    assert not at.exception
+    M = at.session_state["malla"]
+    assert M["taladros"] > n0 and M["kg"] < 1.15 * k0
+    por_etiqueta(at.button, "Calcular secuencia").click().run()
+    por_etiqueta(at.button, "Generar PDF").click().run()
+    assert not at.exception and at.session_state["pdf_bytes"][:4] == b"%PDF"
+    at.session_state["fallas"] = [FALLA]
+    abrir("malla", abrir("labor", at))
+    assert not at.exception and at.toggle(key="fam_on").value              # se conserva al cambiar de página
+    for i in (1, 2):
+        por_etiqueta(at.selectbox, "Carguío del contorno").select_index(i).run()
+        assert not at.exception
+    por_etiqueta(at.radio, "Criterio de diseño de la malla").set_value(por_etiqueta(at.radio, "Criterio de diseño de la malla").options[1]).run()
+    assert not at.exception
+    at.toggle(key="fam_on").set_value(False).run()
+    assert not at.exception
+
+
+def test_factores_de_junta_y_falla_no_se_acumulan(malla):
+    _, res = malla
+    f = dict(FALLA, d=90.0, a=0.0, x=1.7, e=0.1)
+    H, _, _ = frente.ajustar(res.holes, [f], 90, frente.Reglas(), dict(der=.8))
+    d = (res.holes.zona == "Hastiales") & (res.holes.x > 0)
+    assert np.allclose(H.kg[d] / res.holes.kg[d], .6 / .8)
+
+
+# ---------------------------------------------------------------- vibraciones de superficie y taludes
+def _P(*q):
+    from superficie.motor import N
+    return [N(n=f"J{i + 1}", d=d, a=a, phi=phi, c=c) for i, (d, a, phi, c) in enumerate(q)]
+
+
+def test_vibracion_limites_y_leyes():
+    from superficie import motor as M
+    from superficie import vibra as V
+    assert V.osm(50)[0] == pytest.approx(31.75) and V.osm(500)[0] == pytest.approx(25.4) and V.osm(2000)[0] == pytest.approx(19.05)
+    assert V.osm(500)[1] == pytest.approx(55 * .3048 / math.sqrt(.45359237))
+    r = [(d, w, 900 * (d / math.sqrt(w)) ** -1.5) for d, w in ((100, 200), (200, 300), (400, 250), (800, 500))]
+    q = V.ajuste(r)
+    assert q.K == pytest.approx(900) and q.n == pytest.approx(1.5) and q.r2 == pytest.approx(1)
+    assert M.ppv(300, M.wmax(300, 20, 900, 1.5), 900, 1.5) == pytest.approx(20)
+    assert V.aire(400, V.q_aire(400, 133), ) == pytest.approx(133)
+
+
+def test_onda_elemental():
+    from superficie import vibra as V
+    w = V.semilla(20)
+    assert np.abs(w).max() == pytest.approx(1)
+    juntos = V.onda(np.ones(4), np.zeros(4), w)
+    assert np.abs(juntos).max() == pytest.approx(4)                        # cuatro taladros a la vez suman
+    lejos = V.onda(np.ones(4), np.arange(4) * 2000., w)
+    assert np.abs(lejos).max() == pytest.approx(1, rel=1e-3)               # muy separados, no
+    medio = V.onda(np.ones(2), np.array([0., 25.]), w)                     # medio periodo de 20 Hz: se cancelan en parte
+    assert np.abs(medio[30:]).max() < .5 * np.abs(w).max()                 # tras el primer pico queda menos de la mitad
+    S, R = _superficie("cantera", False)
+    p = V.ubicar(R, 400, 37, S["az"])
+    assert np.linalg.norm(V.planta(R)[0] - p, axis=1).min() == pytest.approx(400, abs=1e-3)
+    with pytest.raises(ValueError):
+        V.semilla_registro([0, 1, 2], [0, 1, 0])
+
+
+def test_talud_plano_contra_el_modulo_anterior():
+    from superficie import motor as M
+    from superficie import taludes as T
+    P = _P((45, 0, 30, 10))
+    a = M.cinematica(P, 0, 70, 12, 26, 150, 1.5).plano[0]
+    b = T.mecanismos(P, 0, 70, 12, 26, FSo=1.5)[0]
+    assert b.FS == pytest.approx(a.FS) and b["T"] == pytest.approx(a["T"], rel=1e-4)
+    # sin cohesión ni agua, FS = tan φ / tan ψ
+    assert T.plana(40, 30, 0, 20, 65, 26).FS == pytest.approx(math.tan(math.radians(30)) / math.tan(math.radians(40)))
+    # el agua, la grieta con agua y el sismo bajan el FS
+    f = lambda **k: T.plana(35, 35, 100, 60, 50, 26, **k).FS
+    assert f() > f(agua=.5) > f(agua=1) and f(grieta=True) > f(grieta=True, agua=1) and f() > f(kh=.1)
+
+
+def test_cuna_contra_el_modulo_anterior_y_geometria():
+    from superficie import motor as M
+    from superficie import taludes as T
+    P = _P((60, 60, 32, 0), (55, 300, 28, 0))
+    a = M.cinematica(P, 0, 70, 12, 26, 150, 1.5).cuna[0]
+    b = next(m for m in T.mecanismos(P, 0, 70, 12, 26, FSo=1.5) if m.tipo == "Cuña")
+    assert b.FS == pytest.approx(a.FS, rel=1e-6)
+    assert T.cuna(b.G, *b.p, 26, 0, T=b["T"]).FS == pytest.approx(1.5, abs=1e-3)
+    # cuña simétrica: volumen = área del triángulo de coronación × H / 3
+    G = T.geometria_cuna(*_P((60, 50, 30, 0), (60, 310, 30, 0)), 10, 75, 0)
+    base = np.linalg.norm(np.cross(G.B - G.A, G.C - G.A)) / 2
+    assert G.V == pytest.approx(base * 10 / 3) and G.A1 == pytest.approx(G.A2)
+    v = [T.cuna(b.G, *b.p, 26, 0, T=t).FS for t in np.linspace(0, 20000, 30)]
+    assert all(y >= x - 1e-9 for x, y in zip(v, v[1:]))                    # más anclaje nunca baja el FS
+
+
+def test_circular_y_hoek_brown():
+    from superficie import taludes as T
+    # caso 1(a) de ACADS: talud 2:1 de 10 m, c = 3, φ = 19.6, γ = 20; respuesta de referencia 1.00 (Bishop ≈ 0.99)
+    assert T.circular(10, math.degrees(math.atan(.5)), 20, 3, 19.6).FS == pytest.approx(.99, abs=.02)
+    h = T.hoek_brown(30, 5, 2, 0, 27, 100)
+    assert h.mb == pytest.approx(.0672, abs=2e-4) and h.a == pytest.approx(.619, abs=1e-3) and h.s == pytest.approx(2.6e-5, abs=2e-6)
+    assert T.circular(20, 50, 22, 20, 30, ru=.3).FS < T.circular(20, 50, 22, 20, 30).FS
+
+
+def test_smr_y_bermas():
+    from superficie import taludes as T
+    q = T.smr(60, _P((40, 3, 30, 0))[0], 0, 70, 10)
+    assert q.smr == pytest.approx(60 - .85 * 60 + 10) and q.clase == "V"
+    assert T.smr(70, _P((80, 90, 30, 0))[0], 0, 60, 0).clase in ("IIb", "IIa")
+    assert T.berma(15) == pytest.approx(7.5)
+    assert T.angulo_interrampa(15, 90 - 1e-9, 15) == pytest.approx(45, abs=.01)
+    y = 6.
+    d = T.a_plano(y, T.N(tipo="Plana", k=_P((45, 0, 30, 0))[0]), 70, 0, 10)
+    x, z = y / math.tan(math.radians(70)) + d * math.cos(math.radians(10)), y - d * math.sin(math.radians(10))
+    assert z == pytest.approx(x * math.tan(math.radians(45)))              # el punto calculado está sobre el plano
+
+
+def _con_juntas(az=0):
+    from superficie import diseno as D
+    at = abrir("superficie")
+    S = at.session_state["S"]
+    S["jun"] = D.limpiar_juntas([(d + i, a + i, 1, 1) for d, a in ((45, 5), (60, 62), (55, 300), (75, 182)) for i in (-2, 0, 2)])
+    S.update(az=az, rmr=55, gsi=45)
+    return at
+
+
+def test_pagina_taludes():
+    at = _con_juntas()
+    abrir("taludes", at)
+    assert not at.exception
+    for v in ("Interrampa", "Global", "Banco"):
+        por_etiqueta(at.radio, "Escala").set_value(v).run()
+        assert not at.exception, v
+    t = [d.value for d in at.dataframe if "FS con soporte" in d.value.columns][0]
+    assert (t["Cumple"] == "✅").all()
+    por_etiqueta(at.selectbox, "Anclaje").set_value("Cable de torones 15.2 mm").run()
+    por_etiqueta(at.radio, "Resistencia del macizo").set_value("c y φ conocidos").run()
+    assert not at.exception
+    at.number_input(key="w_tal").set_value(60.0).run()
+    assert at.session_state["S"]["tal"] == 60 and not at.exception
+
+
+def test_pagina_vibraciones():
+    at = _con_juntas()
+    abrir("vibsup", at)
+    assert not at.exception
+    por_etiqueta(at.button, "Buscar").click().run()
+    assert not at.exception
+    b = [x for x in at.button if x.label == "Usar estos retardos"]
+    if b:
+        b[0].click().run()
+        assert not at.exception
+    at.session_state["S"]["mod"] = "taqueo"
+    abrir("inicio", at)
+    abrir("vibsup", at)
+    assert not at.exception and at.info
+
+
 def test_archivo_ajeno():
     from comun import proyecto
     for t in ("{}", "[]", '{"esquema": "otro"}'):
         with pytest.raises(ValueError):
             proyecto.abrir(t)
     assert (RAIZ / "assets").exists()
+
+
+# ---------------------------------------------------------------- juntas y fallas en chimenea, pique y producción
+from core.common import tilt_xyz                                                                                        # noqa: E402
+from core.produccion import PROD_METHODS, ProdOptions, run_produccion                                                   # noqa: E402
+from core.sections import build_vertical_section                                                                       # noqa: E402
+from core.slot import SlotOptions, run_slot                                                                             # noqa: E402
+from core.vertical import CHIMENEA_METHODS, PIQUE_METHODS, VerticalOptions, run_vertical                                # noqa: E402
+
+FAMS = [dict(nombre="J1", n=30, espaciamiento=.9, dip=80, dipdir=85, phi=30), dict(nombre="J2", n=20, espaciamiento=.8, dip=70, dipdir=10, phi=30)]
+
+
+def _vert(rock, labor, metodo, **k):
+    vs = build_vertical_section("Rectangular" if labor == "Chimenea" else "Circular", 1.8 if labor == "Chimenea" else 6.0, 1.8 if labor == "Chimenea" else 6.0)
+    return run_vertical(labor, vs, rock, make_explosive("Emulnor 1000", '1 1/4" x 12"'), VerticalOptions(method=metodo, d1_mm=45, **k))
+
+
+def test_ejes_de_cada_labor():
+    P, V = frente.Marco(90, "produccion", (0, 1)), frente.Marco(90, "vertical", (0, 1))
+    n = P.normal(90, 90)                                                   # plano vertical que mira al este = avance
+    assert np.allclose(np.abs(n), [1, 0, 0])
+    a = P.M @ np.array([-1., 0, 0])                                        # la izquierda, mirando el avance, es +y
+    assert np.allclose(a, [0, 1, 0]) and np.linalg.det(P.M) == pytest.approx(1)
+    assert np.allclose(np.abs(V.normal(90, 90)), [0, 1, 0]) and np.allclose(np.abs(V.normal(0, 0)), [0, 0, 1])
+    t = frente.Marco(90, "vertical", (0, 1), giro=math.radians(30))        # chimenea a 60°: los ejes giran como la vista 3D
+    n0, nl = V.normal(35, 140), t.normal(35, 140)
+    assert np.allclose(tilt_xyz(*nl, t.giro), n0)
+    # una junta que buza 30° hacia el este es perpendicular a una chimenea que sube 60° hacia el este
+    assert np.allclose(np.abs(t.normal(30, 90)), [0, 0, 1], atol=1e-9)
+
+
+def test_traza_en_cada_plano():
+    f = dict(FALLA, d=60., a=130., x=1., y=.5, z=2.)
+    for m in (frente.Marco(40, "produccion", (0, 1)), frente.Marco(40, "produccion", (1, 2)), frente.Marco(40, "vertical", (0, 1), .4),
+              frente.Marco(40, "produccion", (1, 2), corte=.3)):
+        k = frente.planos([f], m)[0]
+        for p in frente.traza(k, 1.3, -9, 9, -9, 9, m):
+            Q = np.zeros(3)
+            Q[list(m.plano)] = p
+            Q[m.n] = 1.3 + m.corte * p[1]
+            assert abs(frente.lado(k, Q)) < 1e-9
+
+
+def test_reparto_del_contorno():
+    c = juntas.cierre([_fam(90, 0)], frente.Marco(90, "vertical", (0, 1)))  # junta vertical paralela al lado y: pared x = ±a/2
+    assert c.fc(1, 0) == .7 and c.fc(0, 1) == 1
+    R = juntas.reparto([(0, 0), (2, 0), (2, 1), (0, 1), (0, 0)], c)
+    assert [(k, round(f, 3)) for k, f, _ in R] == [(.7, .333), (1.0, .667)]
+    assert juntas.konya_kd([_fam(60, 90)], 90) == .95 and juntas.konya_kd([_fam(60, 270)], 90) == 1.18
+
+
+@pytest.mark.parametrize("labor,metodo", [("Chimenea", m) for m in CHIMENEA_METHODS] + [("Pique", m) for m in PIQUE_METHODS])
+def test_verticales_con_juntas(malla, labor, metodo):
+    rock, m = malla[0], frente.Marco(90, "vertical", (0, 1))
+    a = _vert(rock, labor, metodo)
+    n = _vert(rock, labor, metodo, juntas=juntas.Cierre())                 # factores en 1: la misma malla
+    assert np.allclose(a.holes[["X0", "Y0", "kg", "S"]], n.holes[["X0", "Y0", "kg", "S"]]) if "Anillos" not in metodo else len(a.holes) == len(n.holes)
+    c = _vert(rock, labor, metodo, juntas=juntas.cierre(FAMS, m, .8))
+    if metodo == CHIMENEA_METHODS[5]:
+        assert len(c.holes) == len(a.holes) and np.allclose(c.holes.kg, a.holes.kg)
+        return
+    ca, cc = a.holes[a.holes.zona == "Contorno"], c.holes[c.holes.zona == "Contorno"]
+    assert len(cc) > len(ca) and cc.kg.mean() < ca.kg.mean()
+    # la carga por metro de pared se conserva: cada taladro baja igual que su espaciamiento (el taladro sobrante es por redondeo)
+    assert 0.9 < cc.kg.sum() / ca.kg.sum() < 1 + 1.6 / len(ca) + .1
+
+
+def test_falla_en_pique_y_chimenea(malla):
+    rock, R = malla[0], frente.Reglas()
+    f = dict(FALLA, d=0., a=0., e=.1, x=0., y=0.)
+    p, m = _vert(rock, "Pique", PIQUE_METHODS[4]), frente.Marco(90, "vertical", (0, 1))
+    H, T, av = frente.ajustar(p.holes, [dict(f, z=-1.5)], m, R)
+    q = H[~H.cuele.astype(bool)]
+    assert all((s1 <= 1.2 + 1e-6 or s0 >= 1.8 - 1e-6) for c in q.cargas for s0, s1, _ in c)         # inerte 1.5 ± (0.05 + 0.25)
+    assert H.kg.sum() < p.holes.kg.sum() and any("cuele" in a for a in av)
+    assert np.allclose(H.kg[H.cuele.astype(bool)], p.holes.kg[H.cuele.astype(bool)])
+    assert np.allclose(frente.ajustar(p.holes, [dict(f, z=1.5)], m, R)[0].kg, p.holes.kg)           # sobre el fondo: no toca nada
+    v = _vert(rock, "Chimenea", CHIMENEA_METHODS[5])
+    s0, s1, _ = v.holes.cargas.iloc[0][0]
+    H, _, av = frente.ajustar(v.holes, [dict(f, z=v.holes.Z0.iloc[0] - (s0 + s1) / 2)], m, R)       # la carga esférica se avisa, no se parte
+    assert np.allclose(H.kg, v.holes.kg) and any("esférica" in a for a in av)
+    assert frente.en_el_eje(frente.planos([dict(f, z=-4.)], m)[0]) == pytest.approx(-4)
+
+
+@pytest.mark.parametrize("metodo", PROD_METHODS)
+def test_produccion_con_juntas(malla, metodo):
+    rock, ex = malla[0], make_explosive("ANFO (granel)", '1 1/4" x 12"')
+    o = ProdOptions(method=metodo, D_mm=64, length=12, width=6, height=5 if metodo in PROD_METHODS[5:8] else 12, up_h=10, room=6, ctrl_walls=True, ctrl_roof=True, slot=SlotOptions(widen=True))
+    m = frente.Marco(90, "produccion", (0, 1) if metodo not in (PROD_METHODS[2], PROD_METHODS[5], PROD_METHODS[7]) else (1, 2))
+    a, n = run_produccion(rock, ex, o), run_produccion(rock, ex, dataclasses.replace(o, juntas=juntas.Cierre(), juntas_slot=juntas.Cierre()))
+    assert np.allclose(a.holes[["X0", "Y0", "Z0", "kg"]], n.holes[["X0", "Y0", "Z0", "kg"]])
+    c = run_produccion(rock, ex, dataclasses.replace(o, juntas=juntas.cierre(FAMS, m, .8), juntas_slot=juntas.cierre(FAMS, frente.Marco(90, "produccion", (0, 1)), 1., transponer=True)))
+    assert c.frag["B"] == pytest.approx(a.frag["B"] * (1 if metodo == PROD_METHODS[3] else .8))
+    f = dict(FALLA, d=0., a=0., e=.1, x=0., y=0., z=3.)
+    H, _, _ = frente.ajustar(c.holes, [f], m, frente.Reglas())
+    assert H.kg.sum() <= c.holes.kg.sum() + 1e-9
+
+
+def test_slot_dentro_del_tajeo(malla):
+    """Una junta paralela a las cajas cierra solo los lados del slot que miran a las cajas."""
+    c = juntas.cierre([_fam(90, 0)], frente.Marco(90, "produccion", (0, 1)), 1., transponer=True)
+    assert c.fc(1, 0) == .7 and c.fc(0, 1) == 1                            # x del slot es el ancho del tajeo
+    r = run_slot(malla[0], make_explosive("ANFO (granel)", '1 1/4" x 12"'), SlotOptions(juntas=c))
+    k = r.holes[r.holes.zona == "Contorno"]
+    assert set(k.f_junta) == {.7, 1.0} and all((abs(abs(q.x) - .85) < .01) == (q.f_junta == .7) or abs(abs(q.y) - .85) < .01 for q in k.itertuples())
+
+
+@pytest.mark.parametrize("labor,k", [("Chimenea", "Chimenea"), ("Pique", "Pique"), ("Producción", "Producción")])
+def test_otras_labores_proponen_y_el_usuario_aprueba(labor, k):
+    at = abrir("malla")
+    por_etiqueta(at.radio, "Tipo de labor").set_value(labor).run()
+    met = lambda: [(m.label, m.value) for m in at.metric[:6]]
+    m0 = met()
+    at.session_state["fam_frente"], at.session_state["fallas"] = FAMS, [FALLA]
+    at.run()
+    assert met() == m0 and any("ninguna ubicada" in i.value for i in at.info)                      # nada cambia sin aprobar ni ubicar
+    next(b for b in at.button if b.label == "Aplicar a la malla").click().run()
+    m1 = met()
+    assert not at.exception and at.toggle(key=f"fam_on_{k}").value and m1 != m0
+    at.checkbox(key=f"w_fp_{k}_F1_0").check().run()
+    at.number_input(key=f"w_fp_{k}_F1_3").set_value(-1.5 if labor == "Pique" else 3.0).run()
+    at.number_input(key=f"w_fp_{k}_F1_1").set_value(6.0 if labor == "Producción" else 0.0).run()
+    assert not at.exception and at.session_state["fal_pos"][k]["F1"][0] and met() != m1
+    for v in at.radio(key=f"fo_ver_{k}").options:
+        at.radio(key=f"fo_ver_{k}").set_value(v).run()
+        assert not at.exception, v
+    por_etiqueta(at.button, "Calcular secuencia").click().run()
+    por_etiqueta(at.button, "Generar PDF").click().run()
+    assert not at.exception and at.session_state["pdf_bytes"][:4] == b"%PDF"
+    abrir("malla", abrir("disc", at))
+    assert not at.exception and at.session_state["fal_pos"][k]["F1"][0]
+
+
+# ---------------------------------------------------------------- costo y perforación de una sola voladura
+COSTO = dict(exp=2.0, drill=10.0, acc=5.0, cord=1.0, spacer=1.0, pvc=1.0)
+
+
+@pytest.mark.parametrize("metodo", PROD_METHODS)
+def test_costo_de_una_voladura(malla, metodo):
+    o = ProdOptions(method=metodo, D_mm=64, length=20, width=6, height=5 if metodo in PROD_METHODS[5:8] else 12, up_h=10, room=6, slot=SlotOptions(widen=True))
+    f = lambda **k: run_produccion(malla[0], make_explosive("ANFO (granel)", '1 1/4" x 12"'), dataclasses.replace(o, **k), COSTO)
+    r = f()
+    S, hb = r.summary, en.blast_holes(r)
+    m = r.p["f_perf"] * hb.L.sum()
+    assert S["N° taladros cargados"] == len(hb) and S["Explosivo total (kg)"] == pytest.approx(hb.kg.sum())
+    assert S["Perforación total (m)"] == pytest.approx(m) and S["Perforación específica (m/m³)"] == pytest.approx(m / S["Volumen roto (m³)"])
+    base = 10 * m + 2 * hb.kg.sum() + 5 * len(hb) + S.get("Costo cordón y espaciadores (US$)", 0)
+    assert S["Costo total por disparo (US$)"] == pytest.approx(base) and S["Costo por tonelada (US$/t)"] == pytest.approx(base / S["Tonelaje roto (t)"])
+    # alargar el tajeo no puede encarecer la tonelada: antes sí lo hacía
+    if metodo not in (PROD_METHODS[3], PROD_METHODS[5], PROD_METHODS[7]):
+        assert f(length=60).summary["Costo por tonelada (US$/t)"] == pytest.approx(S["Costo por tonelada (US$/t)"], rel=.12)
+
+
+def test_costo_por_tramos(malla):
+    rock = malla[0]
+    for metodo in CHIMENEA_METHODS[3:]:
+        a, b = (_vert(rock, "Chimenea", metodo, length=L).summary["Perforación específica (m/m³)"] for L in (15, 30))
+        assert a == pytest.approx(b, rel=.02), metodo                       # no depende de la altura de la chimenea
+    a, b = (run_slot(rock, make_explosive("ANFO (granel)", '1 1/4" x 12"'), SlotOptions(L=L, blast="Por tramos")).summary for L in (12, 24))
+    assert a["Perforación específica (m/m³)"] == pytest.approx(b["Perforación específica (m/m³)"], rel=.1)

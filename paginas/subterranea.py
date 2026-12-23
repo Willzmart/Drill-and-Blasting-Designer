@@ -38,7 +38,7 @@ from core.vein import HW_SIDES, SEL_ORDERS, VeinOptions, apply_selective, apply_
 from core.produccion import CE0_TABLE, CRITERIA, DEFAULTS, FAN_STEMMING, PROD_METHODS, ProdOptions, run_produccion
 from core.sections import GALLERY_TYPES, PRESETS, VERTICAL_TYPES, build_section, build_vertical_section
 from comun import macizo as mz
-from comun import frente_ui
+from comun import frente_ui, juntas_ui, labor_ui
 from core.vertical import CHIMENEA_METHODS, PIQUE_METHODS, VerticalOptions, run_vertical
 
 ASSETS = Path(__file__).parents[1] / "assets"
@@ -207,6 +207,7 @@ def slot_sidebar():
             so.slot_w = c2.number_input("Ancho del slot (m)", 2.0, 10.0, 4.0, 0.5, key="sl_sw2")
             so.SB = st.slider("S/B del ensanche", 1.0, 1.2, 1.1, 0.05, key="sl_sb")
     r = run_slot(rock, sx, so, cost)
+    r = labor_ui.disenar("Producción", r, lambda **k: run_slot(rock, sx, dataclasses.replace(so, **k), cost), so, r.frag["min_dim"] / 3)
     params = [("Método", SLOT_METHOD), ("Sección", f"{so.kind} {so.a:.2f} × {so.b:.2f} m"), ("Longitud", f"{so.L:.1f} m"),
               ("Perforación", so.direction), ("Inclinación", f"{so.dip_deg:.0f}°"), ("Cuele", so.cut),
               ("Voladura", so.blast),
@@ -328,7 +329,7 @@ def avance_sidebar(vein=False, cut_x_fn=None, prefer_burn=False):
                   alpha_mm_m=alpha, e_mm=ecol)
     opts = AvanceOptions(cut_type=cut_type, cut_method=cut_method, cut_factor=float(cut_factor), n_quadrants=n_quad,
                          burn_spacing=burn_sp, vertex_deg=vertex, adv_factor=advf, d_crater_mm=dcr, Et=Et,
-                         delta_o=dlo, gamma_deg=gamma, K_corona=Kc * (1.0 if vein else frente_ui.factor_corona()), contour_mode=contour_mode, c_hat_rule=c_rule,
+                         delta_o=dlo, gamma_deg=gamma, K_corona=Kc, contour_mode=contour_mode, c_hat_rule=c_rule,
                          contour_offset=offset, cut_height=cut_h, blast_eff=beff, charge_method=charge_method,
                          narrow=narrow, cut_x=cut_xu, B_prod_override=ov[0], SB_prod=ov[1] or (1.1 if design.startswith("Konya") else 1.25),
                          design=design, **cc_kw)
@@ -339,6 +340,8 @@ def avance_sidebar(vein=False, cut_x_fn=None, prefer_burn=False):
         if cx is not None:
             opts0.cut_x = cx
             res = run_avance(section, rock, drill, exm, exc, opts0, cost)
+    # las familias de juntas del mapeo ajustan el contorno y las ayudas
+    res = juntas_ui.disenar(res, lambda **k: run_avance(section, rock, drill, exm, exc, dataclasses.replace(opts0, **k), cost))
     main_exp = exm
     used_exps = [exm, exc]
     pdf_params = [("Sección", f"{kind} {A:.2f} × {Hs:.2f} m"), ("Criterio de diseño", design),
@@ -361,6 +364,7 @@ def avance_sidebar(vein=False, cut_x_fn=None, prefer_burn=False):
 res = None
 err = None
 method = None
+ajuste = None
 try:
     if labor == "Avance":
         res, main_exp, used_exps, pdf_params, key, _sec = avance_sidebar()
@@ -420,6 +424,8 @@ try:
                              delta_o=dlo_v, k_vcr=kv, ratio_bloque=ratio_blk, inclin_deg=incl, B_override=ov[0],
                              SB=ov[1] or 1.25, Lmax_ft=lmax_v, dip_deg=float(vdip))
         res = run_vertical(labor, vs, rock, vexp, vo, cost)
+        res = labor_ui.disenar(labor, res, lambda **k: run_vertical(labor, vs, rock, vexp, dataclasses.replace(vo, **k), cost), vo,
+                               vs.min_dim / ratio_blk if labor == "Chimenea" else 0.5)
         main_exp = vexp
         used_exps = [vexp]
         pdf_params = [("Método", method), ("Sección", f"{vkind} {a:.2f} × {b:.2f} m"),
@@ -466,6 +472,7 @@ try:
                                                        "siguiente.") / 100
             cfn = (lambda sec_, y_: selective_cut_x(sec_, vo, y_)[0]) if vo.selective else None
             res, main_exp, used_exps, pdf_params, key, vsec = avance_sidebar(vein=True, cut_x_fn=cfn, prefer_burn=vo.selective)
+            ajuste = frente_ui.aplicar(res, cost)          # antes del balance de la veta, que reparte el explosivo
             apply_vein(res, vsec, vo, ore, hw_rock, fw_rock, cost)
             if vo.selective:
                 apply_selective(res, vsec, vo, ore, hw_rock, fw_rock,
@@ -788,6 +795,7 @@ try:
             if ov[1]:
                 po.SB = ov[1]
             res = run_produccion(rock, pexp, po, cost)
+            res = labor_ui.disenar(labor, res, lambda **k: run_produccion(rock, pexp, dataclasses.replace(po, **k), cost), po)
             main_exp = pexp
             used_exps = [pexp] + ([po.exc] if po.exc else [])
             pdf_params = [("Método", method), ("Criterio de burden", criterion), ("Ø perforación", f"{po.D_mm:.0f} mm"),
@@ -824,7 +832,12 @@ if res is None:
     st.error(f"No se pudo generar el diseño con estos datos: {err}")
     st.stop()
 
-ajuste = frente_ui.aplicar(res, cost) if labor == "Avance" else None
+frontal = face_labor == "Avance"
+if labor == "Avance":
+    ajuste = frente_ui.aplicar(res, cost)
+elif not frontal:
+    _k = labor_ui.clave(labor, res)
+    ajuste = frente_ui.aplicar(res, cost, labor_ui.fallas(_k), labor_ui.marco(res, _k))
 H = res.holes
 sig = (labor, res.metodo, len(H), round(float(H.x.sum()), 3), round(float(H.kg.sum()), 3), system)
 if ss.seq_sig != sig:
@@ -848,6 +861,9 @@ m[3].metric("Factor de carga", f"{S['Factor de carga (kg/m³)']:.2f} kg/m³")
 m[4].metric("Consumo", f"{S['Factor de carga (g/t)']:.0f} g/t")
 m[5].metric("Costo (US$/m)" if "Costo por metro de avance (US$/m)" in S else "Costo (US$/t)",
             f"{S.get('Costo por metro de avance (US$/m)', S.get('Costo por tonelada (US$/t)', 0)):.1f}")
+if labor == "Producción" and not res.p.get("vein"):
+    st.caption("Volumen, explosivo, perforación y costo son de una sola voladura." +
+               (" La chimenea slot no entra en ese costo; sus cantidades están en «Resumen y exportación»." if res.p.get("slot") else ""))
 if res.p.get("vein"):
     vn = res.p["vein"]
     m2 = st.columns(6)
@@ -882,9 +898,14 @@ if labor == "Avance":
 for w in dict.fromkeys(res.warnings):
     st.warning(w)
 
+if frontal:
+    juntas_ui.anuncio(res)
+else:
+    labor_ui.anuncio(labor, res)
 _nom = ["Memoria de cálculo", "Fragmentación (P80)", "Vista 2D", "Vista 3D y carguío", "Energía", "Secuenciamiento",
-        "Resumen y exportación"] + (["Fallas en el frente", "Daño y sostenimiento"] if labor == "Avance" else [])
-_ord = [0, 2, 7, 8, 1, 3, 4, 5, 6] if labor == "Avance" else list(range(7))      # orden en pantalla
+        "Resumen y exportación", "Fallas en el frente" if frontal else "Fallas", "Juntas en la malla"] + \
+    (["Daño y sostenimiento"] if labor == "Avance" else [])
+_ord = [0, 2, 8, 7, 9, 1, 3, 4, 5, 6] if labor == "Avance" else [0, 2, 8, 7, 1, 3, 4, 5, 6]      # orden en pantalla
 _t = dict(zip(_ord, st.tabs([_nom[i] for i in _ord])))
 tabs = [_t[i] for i in range(len(_nom))]
 emap = {e.label(): e.energy for e in used_exps}
@@ -968,9 +989,12 @@ with tabs[1]:
                 mode = st.radio("Cálculo de A", ["Lilly", "Valor directo"], horizontal=True)
                 if mode == "Lilly":
                     c1, c2, c3 = st.columns(3)
+                    i1, i2 = juntas_ui.indices_lilly() if frontal else labor_ui.indices_lilly(labor, res)
                     rmd = c1.selectbox("RMD", list(fr.RMD_OPTS), index=1)
-                    jps = c2.selectbox("JPS", list(fr.JPS_OPTS), index=1)
-                    jpa = c3.selectbox("JPA", list(fr.JPA_OPTS), index=1)
+                    jps = c2.selectbox("JPS", list(fr.JPS_OPTS), index=i1)
+                    jpa = c3.selectbox("JPA", list(fr.JPA_OPTS), index=i2)
+                    if ss.get("fam_on" if frontal else f"fam_on_{labor_ui.clave(labor, res)}") and frente_ui.es.familias():
+                        st.caption("JPS y JPA parten de tus familias de juntas.")
                     Arf, parts = fr.rock_factor(rmd, jps, jpa, rock.rho, rock.E, rock.UCS)
                     st.caption(f"A = {Arf:.2f} · " + " · ".join(f"{k} = {v:.1f}" for k, v in parts.items()))
                 else:
@@ -1125,8 +1149,10 @@ with tabs[3]:
     st_ = c3.checkbox("Taco / retacado", True)
     zf = c4.multiselect("Zonas", res.zone_order, default=[], placeholder="Todas")
     _f3 = viz.view_3d(res, system, primer, sh, si, st_, zf or None, ss.seq)
-    if labor == "Avance":
+    if frontal:
         frente_ui.fallas_en_3d(_f3, res)
+    else:
+        labor_ui.fallas_en_3d(_f3, labor, res)
     st.plotly_chart(_f3, width="stretch")
     st.plotly_chart(viz.hole_profiles(res, primer), width="stretch")
 
@@ -1408,8 +1434,16 @@ with tabs[6]:
     if ss.get("pdf_bytes"):
         st.download_button("Descargar PDF del diseño", ss.pdf_bytes, f"diseno_{labor.lower()}.pdf", "application/pdf")
 
-if labor == "Avance":
-    with tabs[7]:
+with tabs[7]:
+    if frontal:
         frente_ui.pestana_fallas(res, rock, emap, main_exp.energy, ajuste)
-    with tabs[8]:
+    else:
+        labor_ui.pestana_fallas(labor, res, rock, emap, main_exp.energy, ajuste, frente_ui.reglas_ui)
+with tabs[8]:
+    if frontal:
+        juntas_ui.pestana(res, rock, emap, main_exp.energy)
+    else:
+        labor_ui.pestana_juntas(labor, res)
+if labor == "Avance":
+    with tabs[9]:
         frente_ui.pestana_dano(res, rock, emap, main_exp.energy)

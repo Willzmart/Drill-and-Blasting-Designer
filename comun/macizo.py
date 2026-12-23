@@ -18,6 +18,11 @@ CAMPOS = dict(
     k=(1.0, 0.1, 5.0, 0.1, "K = σh/σv", None),
     prof=(500.0, 10.0, 5000.0, 10.0, "Profundidad (m)", None),
     rumbo=(90.0, 0.0, 359.9, 5.0, "Rumbo de avance de la labor (°)", "Azimut hacia donde avanza la labor."),
+    # los de abajo siguen al rumbo de avance hasta que se escriben
+    rumbo_ch=(None, 0.0, 359.9, 5.0, "Azimut del lado y de la sección (°)", "Azimut hacia donde apunta el eje y del dibujo. En una chimenea inclinada es hacia donde sube."),
+    rumbo_pq=(None, 0.0, 359.9, 5.0, "Azimut del lado y del pique (°)", "Azimut hacia donde apunta el eje y del dibujo."),
+    rumbo_sl=(None, 0.0, 359.9, 5.0, "Azimut del lado y de la sección (°)", "Azimut hacia donde apunta el eje y del dibujo. En un slot inclinado es hacia donde sube."),
+    rumbo_pr=(None, 0.0, 359.9, 5.0, "Azimut del eje x del tajeo (°)", "Azimut hacia donde progresa la explotación desde la cara libre (el slot, el frente o el corte inicial)."),
     f_dano=(1.0, 0.05, 2.0, 0.05, "Factor del umbral de daño",
             "Multiplica la VPP crítica. Úsalo si tu monitoreo muestra daño antes o después de lo teórico."),
     f_rot=(4.0, 1.0, 10.0, 0.5, "Factor del umbral de rotura", "4 veces la VPP crítica: fracturamiento intenso."),
@@ -32,8 +37,13 @@ JR = [0.5, 1, 1.5, 2, 3, 4]
 def datos():
     ss = st.session_state
     if "macizo" not in ss:
-        ss.macizo = {k: c[0] for k, c in CAMPOS.items()} | dict(jn=9, jr=3)
+        ss.macizo = {k: c[0] for k, c in CAMPOS.items() if c[0] is not None} | dict(jn=9, jr=3)
     return ss.macizo
+
+
+def valor(k):
+    m = datos()
+    return m["rumbo"] if k.startswith("rumbo") and m.get(k) is None else m[k]
 
 
 def definido():
@@ -75,7 +85,7 @@ def campo(cont, k, etiqueta=None, suf="", **kw):
     """Campo ligado al macizo compartido: lo que se cambia aquí cambia en toda la app."""
     ss, m = st.session_state, datos()
     w = f"mz_{k}{suf}"                                        # suf: el mismo dato mostrado dos veces en una página
-    ss[w] = m[k]
+    ss[w] = valor(k)
     com = dict(key=w, on_change=_cambio, args=(k, w), **kw)
     if k in ("jn", "jr"):
         ops = JN if k == "jn" else JR

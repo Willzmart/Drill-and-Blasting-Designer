@@ -42,6 +42,12 @@ with st.container(border=True):
     st.page_link(P["superficie"], label="**Voladura de superficie**", width="stretch")
     st.caption("Tajo, cantera, trinchera, zanja, rampa y más. Usa su propio macizo; puedes copiarle el de aquí en «Macizo rocoso».")
 
+for k, t, d in (("vibsup", "Vibraciones de superficie", "Puntos a proteger, ley del sitio, onda elemental, retardos y onda aérea"),
+                ("taludes", "Sostenimiento de taludes", "Planos, cuñas, rotura circular, SMR, anclajes y bermas; recibe el daño de la voladura")):
+    with st.container(border=True):
+        st.page_link(P[k], label=f"**{t}**", width="stretch")
+        st.caption(d)
+
 st.subheader("Proyecto", anchor=False)
 st.caption("La app no guarda nada en el servidor: descarga el proyecto antes de cerrar.")
 c1, c2 = st.columns(2)

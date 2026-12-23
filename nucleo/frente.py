@@ -1,7 +1,10 @@
-"""Fallas y familias en el frente: qué taladros cruzan, qué ajuste se propone y cuánta energía pasa al otro lado.
+"""Fallas y familias en la labor: qué taladros cruzan, qué ajuste se propone y cuánta energía pasa al otro lado.
 
-Ejes de la labor (los mismos de la malla): x = derecha mirando el frente, y = avance, z = arriba; origen en el centro
-del piso. El rumbo de avance pasa las orientaciones geográficas a esos ejes.
+Ejes: los mismos de cada malla. `Marco` dice cómo pasar las orientaciones geográficas a esos ejes.
+- Avance: x = derecha mirando el frente, y = avance (rumbo), z = arriba; origen en el centro del piso.
+- Chimenea, pique y slot: x, y = sección, z = eje. El lado y apunta al rumbo; si la chimenea es inclinada sube hacia +y y los
+  ejes giran con ella.
+- Producción: x = avance de la explotación desde la cara libre (rumbo), z = arriba, y = ancho, positivo a la izquierda mirando +x.
 
 Origen de cada criterio
 - Energía que absorbe la discontinuidad: tabla 17.2 del manual de López Jimeno (valor medio de cada tipo). La energía
@@ -21,7 +24,7 @@ from calculos.estructural import ajuste_orientacion_rmr, normal_plano
 from core import energy as en
 from superficie.motor import ABS
 
-CONTORNO = ("Corona", "Hastiales")
+CONTORNO = ("Corona", "Hastiales", "Contorno", "Recorte de techo", "Recorte de hastiales", "Slot: contorno")
 
 
 @dataclass
@@ -34,7 +37,6 @@ class Reglas:
     f_contorno: float = 0.60      # factor de carga lineal de esos taladros
     guias: bool = False           # taladros guía sin carga entre los del contorno cercanos a la falla
     ang_paralela: float = 10.0    # °; por debajo, la falla corre casi paralela al taladro
-    k_corona: float = 1.0         # factor sobre el espaciamiento de la corona por familias desfavorables
 
 
 def absorcion(f):
@@ -47,8 +49,42 @@ def normal_labor(dip, dipdir, rumbo):
     return np.array([n[0] * math.cos(r) - n[1] * math.sin(r), n[0] * math.sin(r) + n[1] * math.cos(r), n[2]])
 
 
+@dataclass(frozen=True)
+class Marco:
+    """Ejes de una malla. Las funciones de este módulo aceptan un Marco o, para el frente de avance, solo el rumbo."""
+    rumbo: float = 0.0
+    tipo: str = "avance"                # avance | vertical | produccion
+    plano: tuple = (0, 2)               # ejes del dibujo 2D
+    giro: float = 0.0                   # rad; chimenea inclinada respecto a la vertical
+    corte: float = 0.0                  # anillos inclinados: x avanza corte·z
+
+    @property
+    def n(self):
+        return 3 - sum(self.plano)
+
+    @property
+    def M(self):
+        """De (derecha, rumbo, arriba) a los ejes de la malla."""
+        if self.tipo == "produccion":
+            return np.array([[0., 1, 0], [-1, 0, 0], [0, 0, 1]])
+        c, s = (math.cos(self.giro), math.sin(self.giro)) if self.tipo == "vertical" else (1.0, 0.0)
+        return np.array([[1., 0, 0], [0, c, -s], [0, s, c]])
+
+    def normal(self, dip, dipdir):
+        return self.M @ normal_labor(dip, dipdir, self.rumbo)
+
+    def en_plano(self, v):
+        """Componentes de una normal en el plano del dibujo."""
+        return np.array([v[self.plano[0]], v[self.plano[1]] + (self.corte * v[self.n] if self.corte else 0.0)])
+
+
+def marco(m):
+    return m if isinstance(m, Marco) else Marco(float(m))
+
+
 def planos(fallas, rumbo):
-    return [dict(f, nv=normal_labor(f["d"], f["a"], rumbo), p=np.array([f["x"], f["y"], f["z"]], float), ab=absorcion(f))
+    m = marco(rumbo)
+    return [dict(f, nv=m.normal(f["d"], f["a"]), p=np.array([f["x"], f["y"], f["z"]], float), ab=absorcion(f))
             for f in fallas]
 
 
@@ -91,12 +127,18 @@ def _bloques(cargas, hueco=0.0):
     return o
 
 
-def ajustar(holes, fallas, rumbo, R: Reglas):
-    """Devuelve (taladros ajustados, tabla de cambios, avisos). No modifica la malla que recibe."""
+def _lista(n):
+    return ", ".join(f"T{a}" for a in n[:12]) + ("…" if len(n) > 12 else "")
+
+
+def ajustar(holes, fallas, rumbo, R: Reglas, previo=None):
+    """Devuelve (taladros ajustados, tabla de cambios, avisos). No modifica la malla que recibe.
+
+    previo: factores de carga ya aplicados al contorno por las juntas; no se acumulan, manda el más exigente."""
     H, F, filas, av = holes.copy(), planos(fallas, rumbo), [], []
     if "espaciadores" in H:
         H["espaciadores"] = H["espaciadores"].astype(object)
-    paralelos, tacos, cebos = [], [], 0
+    paralelos, tacos, cebos, cuele, crater = [], [], 0, [], []
     for i, h in holes.iterrows():
         X = [cruce(h, f, R.ang_paralela) for f in F]
         cargas, nota, tac = list(h.cargas), [], list(h.tacos or [])
@@ -112,8 +154,14 @@ def ajustar(holes, fallas, rumbo, R: Reglas):
             a, b = max(0.0, x["s"] - x["w"] - R.margen), min(h.L, x["s"] + x["w"] + R.margen)
             if x["s"] + x["w"] > 0 and x["s"] - x["w"] < h.Lt:
                 tacos.append(int(h.id))
+            if h.zona == "Cráter":                              # la carga esférica no se parte: se mueve
+                if _restar(cargas, a, b) != cargas:
+                    crater.append(int(h.id))
+                    nota.append(f"{x['falla']} corta la carga esférica a {x['s']:.2f} m: cambia su profundidad")
+                continue
             if h.cuele and not R.en_cuele:
                 if _restar(cargas, a, b) != cargas:
+                    cuele.append(int(h.id))
                     nota.append(f"{x['falla']} corta el cuele a {max(x['s'], 0):.2f} m: sin cambio de carga")
                 continue
             nuevo = _restar(cargas, a, b)
@@ -131,9 +179,12 @@ def ajustar(holes, fallas, rumbo, R: Reglas):
                     tac.append((a, b))
                     nota.append(f"tramo de {b - a:.2f} m retirado por corto")
         cerca = [x for x in X if x["dist"] <= R.dist_contorno]
-        if h.zona in CONTORNO and cerca and R.f_contorno < 1:
-            cargas = [(a, b, q * R.f_contorno) for a, b, q in cargas]
-            nota.append(f"carga × {R.f_contorno:g} por estar a {min(x['dist'] for x in cerca):.2f} m de {cerca[0]['falla']}")
+        fj = h.get("f_junta")
+        fp = float(fj) if fj is not None and fj == fj else (previo or {}).get("corona" if h.zona == "Corona" else "der" if h.x > 0 else "izq", 1.0)
+        fc = min(1.0, R.f_contorno / fp)
+        if h.zona in CONTORNO and cerca and fc < 1:
+            cargas = [(a, b, q * fc) for a, b, q in cargas]
+            nota.append(f"carga × {fc:.2g} por estar a {min(x['dist'] for x in cerca):.2f} m de {cerca[0]['falla']}")
         if not nota:
             continue
         kg = float(sum((b - a) * q for a, b, q in cargas))
@@ -158,6 +209,12 @@ def ajustar(holes, fallas, rumbo, R: Reglas):
         n = sorted(set(tacos))
         av.append(f"La falla corta el taco de {len(n)} taladro(s) ({', '.join(f'T{a}' for a in n[:12])}"
                   + ("…" if len(n) > 12 else "") + "): riesgo de soplado y proyección.")
+    if crater:
+        av.append(f"La falla corta la carga esférica de {len(crater)} taladro(s) ({_lista(crater)}): sin confinamiento el cráter no rompe igual. "
+                  "Sube o baja esas cargas; la app no las cambia.")
+    if cuele and marco(rumbo).tipo != "avance":
+        av.append(f"La falla corta la carga de {len(cuele)} taladro(s) del cuele ({_lista(cuele)}): puede fallar el arranque. Su carga no se cambia; "
+                  "conviene mover la labor, acortar la pega o cargar esos taladros con cartucho a través de la falla.")
     if cebos:
         av.append(f"El material inerte separa la carga: hacen falta {cebos} cebo(s) adicionales, o cordón a todo lo largo, "
                   "para iniciar los tramos superiores.")
@@ -171,7 +228,7 @@ def ajustar(holes, fallas, rumbo, R: Reglas):
 def taladros_guia(holes, fallas, rumbo, R: Reglas):
     """Perforaciones sin carga a media distancia entre taladros de contorno vecinos cercanos a una falla."""
     F, out = planos(fallas, rumbo), []
-    C = holes[holes.zona.isin(CONTORNO)]
+    C = holes[holes.zona.isin(CONTORNO) & (holes.grupo >= 0 if "grupo" in holes else True)]
     if len(C) < 2 or not F:
         return out
     cx, cz = holes.x.mean(), holes.y.mean()
@@ -181,12 +238,12 @@ def taladros_guia(holes, fallas, rumbo, R: Reglas):
     for a, b in zip(L, L[1:] + L[:1]):
         if math.hypot(a.x - b.x, a.y - b.y) > lim:
             continue
-        P0 = np.array([(a.X0 + b.X0) / 2, 0.0, (a.Z0 + b.Z0) / 2])
+        P0 = np.array([(a.X0 + b.X0) / 2, (a.Y0 + b.Y0) / 2, (a.Z0 + b.Z0) / 2])
         u = np.array([a.ux + b.ux, a.uy + b.uy, a.uz + b.uz])
         u /= np.linalg.norm(u)
         Lh = min(a.L, b.L)
         if min(abs(float(lado(f, P0 + u * Lh / 2))) for f in F) <= R.dist_contorno:
-            out.append(dict(x=P0[0], y=P0[2], d_mm=a.d_mm, X0=P0[0], Y0=0.0, Z0=P0[2], ux=u[0], uy=u[1], uz=u[2], L=Lh))
+            out.append(dict(x=(a.x + b.x) / 2, y=(a.y + b.y) / 2, d_mm=a.d_mm, X0=P0[0], Y0=P0[1], Z0=P0[2], ux=u[0], uy=u[1], uz=u[2], L=Lh))
     return out
 
 
@@ -211,9 +268,15 @@ def mover_cuele(centro, medio, L, fallas, rumbo, lim, holgura=0.20):
     return False, next((round(float(x), 2) for x in xs if libre(x)), None)
 
 
-def traza(f, y, x0, x1, z0, z1):
-    """Traza de la falla en el plano vertical a la profundidad y, recortada al recuadro: [(x, z), (x, z)] o None."""
-    a, b, c = f["nv"][0], f["nv"][2], f["nv"] @ f["p"] - f["nv"][1] * y
+def en_el_eje(f, eje=2):
+    """Coordenada donde la falla corta el eje de la labor, o None si corre casi paralela a él."""
+    return float(f["nv"] @ f["p"] / f["nv"][eje]) if abs(f["nv"][eje]) > 0.05 else None
+
+
+def traza(f, y, x0, x1, z0, z1, m=None):
+    """Traza de la falla en el plano del dibujo (posición y sobre su normal), recortada al recuadro: [(x, z), (x, z)] o None."""
+    m = m or Marco()
+    (a, b), c = m.en_plano(f["nv"]), f["nv"] @ f["p"] - f["nv"][m.n] * y
     P = []
     if abs(b) > 1e-6:
         P += [(x, (c - a * x) / b) for x in (x0, x1)]
