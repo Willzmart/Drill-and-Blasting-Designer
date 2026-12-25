@@ -20,6 +20,8 @@ AGUA_CON_AIRE = {
 }
 # Cuadro N°22: aire atrapado (%)
 AIRE = [3.0, 2.5, 2.0, 1.5, 1.0, 0.5, 0.3]
+# ACI 211.1: aire total recomendado con aire incorporado, exposición moderada (%)
+AIRE_INCORPORADO = [6.0, 5.5, 5.0, 4.5, 4.5, 4.0, 3.5]
 # Cuadro N°23: f'cr -> a/c
 AC_SIN_AIRE = [(150, 0.80), (200, 0.70), (250, 0.62), (300, 0.55), (350, 0.48), (400, 0.43), (450, 0.38)]
 AC_CON_AIRE = [(150, 0.71), (200, 0.61), (250, 0.53), (300, 0.46), (350, 0.40)]
@@ -77,7 +79,7 @@ def diseno_aci(fc: float, slump: str, tmn: str, pe_cemento: float, pe_agregado: 
     fcr = fcr_con_ds(fc, ds) if ds else fcr_sin_datos(fc)
     i = TMN.index(tmn)
     agua = (AGUA_CON_AIRE if con_aire else AGUA_SIN_AIRE)[slump][i]
-    aire = AIRE[i]
+    aire = (AIRE_INCORPORADO if con_aire else AIRE)[i]
     ac = interpolar(AC_CON_AIRE if con_aire else AC_SIN_AIRE, fcr)
     c = agua / ac
     v_pasta = c / (pe_cemento * 1000) + agua / 1000 + aire / 100

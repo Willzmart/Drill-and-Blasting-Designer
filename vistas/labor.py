@@ -8,12 +8,12 @@ from calculos import cimbras as ci
 from calculos import pernos as p
 from calculos.dibujo import Sostenimiento
 from calculos.labor import CRITERIOS, DatosLabor, disenar_labor
-from comun import macizo, madera_ui, seccion_ui
+from comun import macizo, madera_ui
 from calculos import cuadros as cq
 from calculos import madera_practica as mp
 from nucleo.dano import seccion_excavada
 from vistas import dibujo
-from vistas.comun import metric_row
+from vistas.dibujo import metric_row
 
 
 def _formulario() -> DatosLabor:
@@ -29,13 +29,13 @@ def _formulario() -> DatosLabor:
             st.caption("Si antes diseñas la malla en «Malla y voladura», la sección y la zona dañada llegan solas.")
         cc = st.columns(3)
         if origen == "Escribir a mano":
-            sec = seccion_ui.elegir("lab_")
+            sec = madera_ui.elegir("lab_")
         elif origen == "De proyecto":
-            sec = seccion_ui.de_malla(M)
+            sec = madera_ui.de_malla(M)
         else:
             med = cc[0].number_input("Sobrerotura medida (m; 0 = solo la estimada)", 0.0, 2.0, 0.0, 0.05,
                                      help="Por lado. Se usa la mayor entre la medida y la estimada con la voladura.")
-            sec = seccion_ui.ampliar(seccion_ui.de_malla(M), *seccion_excavada(M["ancho"], M["alto"], M["rotura"], med))
+            sec = madera_ui.ampliar(madera_ui.de_malla(M), *seccion_excavada(M["ancho"], M["alto"], M["rotura"], med))
         for k, v in sec.items():
             setattr(d, k, v)
         if origen != "Escribir a mano":
@@ -129,6 +129,9 @@ def render():
                 f"{r.h_carga + 1:.2f} m.")
     st.caption(f"Criterio: {r.criterio_usado}. Martin: sobreexcavación {r.martin.sobreexcavacion:.2f} m "
                f"(σmax = {r.martin.sigma_max:.1f} MPa).")
+
+    if r.nota_criterio:
+        st.warning(r.nota_criterio)
 
     st.subheader("Alternativas de sostenimiento")
     for o in r.opciones:

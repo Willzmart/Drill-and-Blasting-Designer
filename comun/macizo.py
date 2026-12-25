@@ -53,7 +53,10 @@ def definido():
 
 def o_ejemplo(k, ejemplo):
     """Dato del macizo si ya se definió; si no, el del ejemplo del libro."""
-    return type(ejemplo)(datos()[k]) if definido() else ejemplo
+    if not definido():
+        st.session_state["_ejemplo"] = True                    # app.py avisa que la página muestra un ejemplo
+        return ejemplo
+    return type(ejemplo)(datos()[k])
 
 
 def poner(**kw):

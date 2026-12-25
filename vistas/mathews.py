@@ -8,7 +8,7 @@ from calculos import mathews as mt
 from calculos import dibujo3d
 from nucleo import evidencia as ev
 from vistas.dibujo import ver
-from vistas.comun import metric_row
+from vistas.dibujo import metric_row
 
 
 def render():

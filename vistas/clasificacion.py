@@ -4,7 +4,7 @@ import streamlit as st
 
 from calculos import clasificacion as cl
 from comun import macizo
-from vistas.comun import metric_row
+from vistas.dibujo import metric_row
 
 
 def _guardar(**kw):

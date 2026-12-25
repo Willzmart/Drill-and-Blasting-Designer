@@ -10,7 +10,7 @@ from pathlib import Path
 
 import streamlit as st
 
-VERSION = "11.0"
+VERSION = "18.0"
 RAIZ = Path(__file__).resolve().parent
 PAQUETES = ("calculos", "comun", "core", "nucleo", "superficie", "vistas")
 
@@ -49,7 +49,7 @@ from comun import memoria  # noqa: E402
 
 memoria.instalar()
 from vistas import (altos_esfuerzos, arcos_noruegos, cable_bolting, cargas, cimbras, clasificacion, discontinuidades, labor, luz,  # noqa: E402
-                    madera, mathews, pernos, shotcrete, tajeo, taladros_largos, vibraciones)
+                    madera, mathews, pernos, shotcrete, simulacion, tajeo, taladros_largos, vibraciones)
 
 ss = st.session_state
 for k, v in dict(sigma_1=32.0, sigma_2=16.0, peso_t_m=9.18, capacidad_t=15.0, long_min_perno=1.85, presion_labor=8.0).items():
@@ -65,7 +65,11 @@ SOST = {"tajeo": (tajeo, "Tajeo y labores (3D)", "view_in_ar"), "luz": (luz, "Lu
 
 def _vista(mod, compartidos=False):
     def render():
+        ss.pop("_ejemplo", None)
+        aviso = st.empty()
         mod.render()
+        if ss.get("_ejemplo"):
+            aviso.warning("Esta página muestra datos de roca de un ejemplo del libro, distintos de los de otras páginas. Llena primero «Macizo rocoso» para usar los tuyos en toda la app.")
         if compartidos:
             st.divider()
             st.caption(f"Valores que se pasan entre módulos: σ1 = {ss.sigma_1:.2f} MPa · σ2 = {ss.sigma_2:.2f} MPa · peso a sostener = "
@@ -73,6 +77,10 @@ def _vista(mod, compartidos=False):
                        "1 t = 9.81 kN (el libro redondea a 10 kN).")
         st.caption(PIE)
     return render
+
+
+def _s(fun, titulo, url, icono):
+    return st.Page(_vista(types.SimpleNamespace(render=fun)), title=titulo, url_path=url, icon=f":material/{icono}:")
 
 
 def _p(mod, titulo, url, icono, comp=False):
@@ -89,13 +97,17 @@ P = dict(inicio=st.Page("paginas/inicio.py", title="Inicio", icon=":material/hom
          labor=_p(labor, "Diseño de la labor", "labor", "foundation", True),
          superficie=st.Page("paginas/superficie.py", title="Voladura de superficie", url_path="superficie", icon=":material/terrain:"),
          vibsup=st.Page("paginas/vibraciones_sup.py", title="Vibraciones de superficie", url_path="vibraciones-superficie", icon=":material/vibration:"),
+         femf=_s(simulacion.frentes, "Elementos finitos en frentes", "fem-frentes", "blur_on"),
+         femt=_s(simulacion.taludes, "Elementos finitos en taludes", "fem-taludes", "blur_linear"),
+         emp=_s(simulacion.empirico, "Daño empírico (H–P, Heelan, energía)", "dano-empirico", "adjust"),
          taludes=st.Page("paginas/taludes.py", title="Sostenimiento de taludes", url_path="taludes", icon=":material/landslide:"))
 for k, (mod, tit, ic) in SOST.items():
     P[k] = _p(mod, tit, k, ic, True)
 pg = st.navigation({"": [P["inicio"]], "Macizo": [P["macizo"], P["clasif"], P["disc"]], "Voladura subterránea": [P["malla"], P["vib"], P["tl"]],
-                    "Sostenimiento": [P["labor"], *(P[k] for k in SOST)], "Superficie": [P["superficie"], P["vibsup"], P["taludes"]]}, position="top")
+                    "Sostenimiento": [P["labor"], *(P[k] for k in SOST)], "Superficie": [P["superficie"], P["vibsup"], P["taludes"]],
+                    "Simulación": [P["femf"], P["femt"], P["emp"]]}, position="top")
 st.set_page_config(page_title=f"{pg.title} · Voladura y sostenimiento", page_icon=":material/construction:",
-                   layout="wide" if pg.url_path in ("malla", "superficie", "tajeo") else "centered",
+                   layout="wide" if pg.url_path in ("malla", "superficie", "tajeo", "fem-frentes", "fem-taludes", "dano-empirico") else "centered",
                    initial_sidebar_state="collapsed" if pg.url_path == "superficie" else "auto")
 ss["_pags"] = P
 if memoria.entrar(pg.url_path or "inicio") and pg.url_path == "superficie" and "v" in ss:

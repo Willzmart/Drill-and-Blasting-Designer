@@ -385,7 +385,7 @@ def run_vertical(labor, vs, rock: Rock, exm: Explosive, o: VerticalOptions, cost
         else:
             opening = None
         if o.method == PIQUE_METHODS[0]:  # banqueo: media sección más alta
-            Bm, ch = bmax_langefors(o.d1_mm, exm.rho, exm.rws, c, 1.0, o.SB)
+            Bm, ch = bmax_langefors(exm.De_eq(o.d1_mm), exm.rho, exm.rws, c, 1.0, o.SB)
             B = min(o.B_override, Bm) if o.B_override else min(Bm - o.F, 0.6 * L_face)
             B *= fa
             lg.add(F1, "Burden de banqueo (Langefors)", "B", B, "m", "D/33·√(ρe·PRP/(ĉ·f·S/B)), f = 1")

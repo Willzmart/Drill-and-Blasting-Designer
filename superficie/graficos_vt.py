@@ -214,4 +214,47 @@ def bermas(Hb, cara, b, n):
     return f
 
 
+
+def comprobacion(c, comps=("1", "2", "3")):
+    """Registro medido y suma de la onda extraída, por componente."""
+    from plotly.subplots import make_subplots
+    n = len(c.v)
+    f = make_subplots(n, 1, shared_xaxes=True, vertical_spacing=.04)
+    t = np.arange(c.v.shape[1])
+    for i in range(n):
+        f.add_scatter(x=t, y=c.v[i], name="Registro", line=dict(color="#7a868e", width=1.5), showlegend=i == 0, row=i + 1, col=1)
+        f.add_scatter(x=t, y=c.y[i], name="Onda extraída, sumada otra vez", line=dict(color=ROJO, width=1.5), showlegend=i == 0, row=i + 1, col=1)
+        f.update_yaxes(title="mm/s", row=i + 1, col=1)
+    f.update_xaxes(title="Tiempo (ms)", row=n, col=1)
+    f.update_layout(height=150 + 130 * n, margin=dict(l=8, r=8, t=30, b=8), plot_bgcolor="white", legend=dict(orientation="h", y=1.12, x=0))
+    return f
+
+
+def onda_unitaria(w, K):
+    f = _f(260)
+    for i, s in enumerate(np.atleast_2d(w)):
+        f.add_scatter(x=np.arange(len(s)), y=s * K, name=f"Componente {i + 1}", line=dict(color=[AC, ROJO, VERDE][i % 3], width=2))
+    f.update_xaxes(title="Tiempo (ms)")
+    f.update_yaxes(title="mm/s a D/√Q = 1")
+    return f
+
+
+def mapa_planta(x, y, Z, R, pts):
+    """Curvas de igual PPV en planta, con los taladros y los puntos a proteger."""
+    P, _, _ = V.planta(R)
+    f = _f(560)
+    z = np.log10(Z)
+    a, b = math.floor(np.nanmin(z) * 4) / 4, math.ceil(np.nanpercentile(z, 98) * 4) / 4
+    tk = [v for v in (.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000) if a <= math.log10(v) <= b]
+    f.add_contour(x=x, y=y, z=z, customdata=Z, contours=dict(start=a, end=b, size=.125), colorscale="Turbo", line=dict(width=.5), connectgaps=False,
+                  colorbar=dict(title="mm/s", thickness=12, tickvals=[math.log10(v) for v in tk], ticktext=[f"{v:g}" for v in tk]), hovertemplate="%{customdata:.1f} mm/s<extra></extra>")
+    f.add_scatter(x=P[:, 0], y=P[:, 1], mode="markers", marker=dict(size=4, color="#111"), name="Taladros", hoverinfo="skip")
+    q = [p for p in pts if abs(p.xy[0]) <= x[-1] + 1 and x[0] <= p.xy[0] <= x[-1] and y[0] <= p.xy[1] <= y[-1]]
+    if q:
+        f.add_scatter(x=[p.xy[0] for p in q], y=[p.xy[1] for p in q], mode="markers+text", text=[p.n for p in q], textposition="top center", marker=dict(size=11, color="white", line=dict(color="#111", width=2)), name="Puntos a proteger")
+    f.update_yaxes(scaleanchor="x", title="Hacia la cara libre (m)")
+    f.update_xaxes(title="A lo largo del frente (m)")
+    return f
+
+
 __all__ = ["M"]

@@ -9,7 +9,7 @@ from nucleo import dano
 from nucleo import evidencia as ev
 from calculos import dibujo3d
 from vistas.dibujo import ver
-from vistas.comun import metric_row
+from vistas.dibujo import metric_row
 
 
 def render():
@@ -101,8 +101,10 @@ def render():
         fac = cc[1].slider("Factor sobre Vcrit", 0.25, 1.4, 1.0, 0.05)
         q = v.carga_operante_maxima(vc * fac, d, k, alfa)
         st.metric("Carga operante máxima Q'max (kg por retardo)", f"{q:.2f}")
+        if q < .05:
+            st.error("Con ese límite y esa distancia casi no se puede disparar nada. Revisa Vcrit.")
         filas = []
-        for qq in [round(q * f, 2) for f in (0.8, 0.9, 0.95, 1.0, 1.05, 1.1, 1.2)]:
+        for qq in [max(round(q * f, 2), .001) for f in (0.8, 0.9, 0.95, 1.0, 1.05, 1.1, 1.2)]:
             vp = v.vpp(k, alfa, d, qq)
             filas.append({"Q' (kg)": qq, "DR": round(v.distancia_reducida(d, qq), 3), "VPP (mm/s)": round(vp, 1),
                           "¿≤ Vcrit?": "✅" if vp <= vc * fac + 1e-6 else "❌"})

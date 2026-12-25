@@ -11,10 +11,10 @@ from calculos import madera_practica as cm
 from calculos import cuadros as cq
 from calculos import dibujo3d
 from calculos.dibujo import Sostenimiento
-from comun import madera_ui, seccion_ui
+from comun import madera_ui
 from vistas import dibujo
 from vistas.dibujo import ver
-from vistas.comun import metric_row, veredicto
+from vistas.dibujo import metric_row, veredicto
 
 
 LUZ = "Luz libre que necesito"
@@ -33,7 +33,7 @@ def render():
         elif o == LUZ:
             _por_luz()
         else:
-            _ajustado(seccion_ui.de_malla(M) if o == op[0] and M else seccion_ui.elegir("mad_", 2.4, 2.7, 0))
+            _ajustado(madera_ui.de_malla(M) if o == op[0] and M else madera_ui.elegir("mad_", 2.4, 2.7, 0))
 
     with t2:
         cc = st.columns(3)
@@ -49,8 +49,11 @@ def render():
         metric_row([("ht (m)", f"{p.ht:.2f}"), ("Block muerto (t)", f"{p.p_bloque:.2f}"),
                     ("P·cosθ axial (t)", f"{p.p_axial:.2f}"), ("P·senθ (t)", f"{p.p_tangencial:.2f}")])
         metric_row([("λ", f"{p.lam:.1f}"), ("ω", f"{p.omega:.2f}"), ("σ actuante (kg/cm²)", f"{p.sigma:.1f}"),
-                    ("FS", f"{p.fs:.1f}")])
-        veredicto(p.fs >= 1.5, f"Puntal de {dp}\" {'adecuado' if p.fs >= 1.5 else 'insuficiente'} (FS = {p.fs:.1f})")
+                    ("FS", f"{p.fs:.1f}" if math.isfinite(p.fs) else "—")])
+        if not math.isfinite(p.fs):
+            st.info("Con estos datos no hay carga axial sobre el puntal.")
+        else:
+            veredicto(p.fs >= 1.5, f"Puntal de {dp}\" {'adecuado' if p.fs >= 1.5 else 'insuficiente'} (FS = {p.fs:.1f})")
         for t in mp.avisos_puntal(alt, dp * md.PULG, buz):
             st.warning(t)
         st.caption("Pie en patilla de 2 a 8 pulgadas según el piso; cabeza sobre una plantilla de 2 a 3 pulgadas de espesor y 18 a 22 de largo (MARSA).")
@@ -210,6 +213,9 @@ def _castillos():
     conv = cc[2].number_input("Convergencia admisible (mm)", 5.0, 500.0, 60.0, 5.0)
     if L - (2 if vuelo else 1) * W < 10:
         st.error("Las piezas son muy cortas para ese ancho.")
+        return
+    if H > mp.ALTO_MAX:
+        st.error(f"El modelo se ensayó con castillos de 1.27 a 2.79 m y no sirve para {H:.1f} m: daría resistencias falsas. Baja la altura a {mp.ALTO_MAX:.1f} m o menos, o usa otro sostenimiento.")
         return
     c = mp.castillo(H, L, W, T, n, *mp.ESPECIES[esp], vuelo)
     Q, F = pres * area, c.fuerza(conv)

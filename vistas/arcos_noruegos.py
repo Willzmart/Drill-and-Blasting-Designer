@@ -1,3 +1,5 @@
+import math
+
 import pandas as pd
 import streamlit as st
 
@@ -6,7 +8,7 @@ from calculos import arcos_noruegos as an
 from calculos import cimbras as ci
 from calculos.dibujo import Sostenimiento
 from vistas import dibujo
-from vistas.comun import metric_row, veredicto
+from vistas.dibujo import metric_row, veredicto
 
 
 def render():
@@ -27,7 +29,12 @@ def render():
     qt = alfa * la * g * a
     b = ci.biron(qt, r, h, 1400)
     modo_mu = st.radio("Momento último Mu", ["Máximo |M| de Biron", "Ingresar Mu"], horizontal=True)
-    mu = b.m_max_abs if modo_mu.startswith("Máx") else st.number_input("Mu (t·m)", 0.1, 100.0, 3.43)
+    if modo_mu.startswith("Máx"):
+        fcg = st.number_input("Factor de carga", 1.0, 2.0, 1.7, 0.1, help="Mu = factor × momento de servicio. La E.060 usa 1.7 para empujes de terreno; el libro usa el momento sin mayorar.")
+        mu = fcg * b.m_max_abs
+        st.caption(f"Momento de servicio |M| = {b.m_max_abs:.2f} t·m; Mu = {fcg:.1f} × {b.m_max_abs:.2f} = {mu:.2f} t·m.")
+    else:
+        mu = st.number_input("Mu (t·m)", 0.1, 100.0, 3.43)
     metric_row([("qt (t/m)", f"{qt:.2f}"), ("Ay (t)", f"{b.ay:.2f}"), ("Mu (t·m)", f"{mu:.2f}")])
 
     st.subheader("2 · Sección")
@@ -44,7 +51,13 @@ def render():
     v_c = cc[3].selectbox("Varilla de compresión", list(an.VARILLAS), index=0 if tipo != "Marco reticulado" else 2)
     d = an.peralte_efectivo(hh, rec, an.VARILLAS[v_e][0], an.VARILLAS[v_t][0])
     dp = rec + an.VARILLAS[v_e][0] + an.VARILLAS[v_c][0] / 2
+    if d <= dp + 1:
+        st.error(f"Con {hh:.0f} cm de altura no entran las varillas con su recubrimiento. Sube la altura.")
+        return
     s = an.diseno_seccion(mu, bb, d, fc, fy, dp)
+    if not s.cumple and not math.isfinite(s.as_compresion):
+        st.error(f"La sección de {bb:.0f} × {hh:.0f} cm no resiste Mu = {mu:.2f} t·m: el acero de compresión queda sin trabajar. Aumenta la altura.")
+        return
 
     metric_row([("d (cm)", f"{d:.2f}"), ("ρ requerida", f"{s.rho_req:.4f}" if s.rho_req else "excede"),
                 ("ρ máx", f"{s.rho_max:.4f}"), ("ρ mín", f"{s.rho_min:.4f}")])

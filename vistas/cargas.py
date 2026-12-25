@@ -7,7 +7,7 @@ from calculos import pernos as p
 from calculos import dibujo3d
 from calculos.dibujo import Sostenimiento
 from vistas.dibujo import ver
-from vistas.comun import metric_row, num
+from vistas.dibujo import metric_row, num
 
 
 def render():
@@ -120,6 +120,9 @@ def render():
         col1, col2 = st.columns(2)
         s1m = col1.number_input("σ1 (MPa)", 0.1, 200.0, float(ss.sigma_1))
         s2m = col2.number_input("σ2 (MPa)", 0.0, 200.0, float(ss.sigma_2))
+        if s2m > s1m:
+            st.warning("σ2 es mayor que σ1: se intercambian, porque σ1 es siempre el mayor.")
+            s1m, s2m = s2m, s1m
         sci_m = col1.number_input("σci (MPa)", 1.0, 400.0, float(ss.get("sigma_ci", o_ejemplo("ucs", 110.0))))
         gamma_m = col2.number_input("γ (t/m³)  ", 1.5, 5.0, o_ejemplo("gamma", 2.7), 0.05)
         b = col1.number_input("Ancho B (m)", 1.0, 30.0, 4.0, 0.5)

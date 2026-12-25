@@ -121,4 +121,4 @@ def puntal(rmr: float, espaciamiento_m: float, gamma_t: float, buzamiento_deg: f
     pmax = sigma_cm * area / w / 1000
     inflado = pmax * 1000 / area / 10.197
     jp = next((j for j in JACK_POTS_MM if j >= d_cm * 10), None)
-    return ResultadoPuntal(ht, p, pa, pt, lam, w, sigma, sigma_cm / sigma, pmax, inflado, jp)
+    return ResultadoPuntal(ht, p, pa, pt, lam, w, sigma, sigma_cm / sigma if sigma > 1e-6 else math.inf, pmax, inflado, jp)

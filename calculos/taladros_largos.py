@@ -69,9 +69,17 @@ def diseno_slot(phi1_m: float, phi2_m: float, n_alivios: int, l_tal: float, rho_
     taco = 10 * phi1_m
     lc = l_tal - taco
     secs = [Seccion(1, b1, b1 - ep, phi3)]
+    if b1 <= phi3 / 2:
+        raise ValueError(f"El burden de la primera sección ({b1:.2f} m) debe ser mayor que medio diámetro equivalente ({phi3 / 2:.2f} m).")
+    if l_tal <= taco:
+        raise ValueError("El taladro es más corto que su taco.")
+    if b1 - ep <= 0.05:
+        raise ValueError(f"El error de perforación ({ep:.2f} m) se come el burden de la primera sección ({b1:.2f} m). Baja la desviación, acorta el taladro o aumenta el alivio.")
     ah = math.sqrt(2) * (b1 - ep)
     for n in (2, 3, 4):
         b = 8.8e-2 * math.sqrt(ah * q1 * rws / (phi1_m * c))
+        if b - ep <= 0.05:
+            raise ValueError(f"El error de perforación ({ep:.2f} m) se come el burden de la sección {n} ({b:.2f} m). Baja la desviación o acorta el taladro.")
         secs.append(Seccion(n, b, b - ep, ah))
         ah = math.sqrt(2) * (ah / 2 + (b - ep))
     return ResultadoSlot(avance_holmberg(phi2_m) * eficiencia, phi3, avance_holmberg(phi3), ep,
@@ -143,13 +151,15 @@ def burden_langefors(d_mm: float, rho_e: float, prp: float, c: float, f: float, 
 
 # ---------------------------------------------------------------- Kuz-Ram
 def factor_roca_a(ce: float) -> float:
-    """Ec. (95)."""
+    """Ec. (95). Bajo 0.1 kg/m³ el polinomio cae a cero y pierde sentido: se corta ahí."""
+    ce = max(ce, 0.1)
     return 96.667 * ce ** 3 - 138.5 * ce ** 2 + 75.883 * ce - 4.41
 
 
-def kuz_ram(a: float, kt: float, qe: float, rws_pct: float) -> float:
-    """Ec. (94) tamaño medio X (cm)."""
-    return a * kt ** 0.8 * qe ** (1 / 6) * (115 / rws_pct) ** (19 / 30)
+def kuz_ram(a: float, kt: float, qe: float, rws_pct: float, exponente_libro: bool = False) -> float:
+    """Ec. (94) tamaño medio X (cm). Kuznetsov usa (V/Q)^0.8 = Kt^(-0.8): con más explosivo, fragmentos más chicos.
+    El libro imprime Kt^(+0.8); exponente_libro=True reproduce su ejemplo."""
+    return a * kt ** (0.8 if exponente_libro else -0.8) * qe ** (1 / 6) * (115 / rws_pct) ** (19 / 30)
 
 
 # ---------------------------------------------------------------- LCOU

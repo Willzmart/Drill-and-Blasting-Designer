@@ -171,6 +171,8 @@ def kuzram(R, alto=280):
     f = _base(alto)
     f.add_scatter(x=x, y=100 * k.pasa(x), mode="lines", fill="tozeroy", line=dict(color=AC, width=3), hovertemplate="%{x:.0f} cm: pasa %{y:.0f} %<extra></extra>", showlegend=False)
     f.add_scatter(x=[k.p80], y=[80], mode="markers+text", marker=dict(size=12, color="#8b2a1b"), text=[f"P80 {fx(k.p80, 0)} cm"], textposition="top left", hoverinfo="skip", showlegend=False)
+    if R.xp:
+        f.add_scatter(x=x, y=100 * R.xp.pasa(x / 100), mode="lines", line=dict(color="#1f6fb2", width=3, dash="dash"), hovertemplate="%{x:.0f} cm: pasa %{y:.0f} %<extra>xP-frag</extra>", showlegend=False)
     f.update_xaxes(type="log", title="Tamaño (cm)", tickvals=[1, 3, 10, 30, 100, 300], range=[0, math.log10(300)])
     f.update_yaxes(title="Pasante (%)", range=[0, 104])
     return f

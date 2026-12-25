@@ -5,7 +5,7 @@ from calculos import altos_esfuerzos as ae
 from calculos import dibujo3d
 from comun.macizo import datos
 from vistas.dibujo import ver
-from vistas.comun import metric_row, veredicto
+from vistas.dibujo import metric_row, veredicto
 
 
 def render():
@@ -23,13 +23,18 @@ def render():
         di = cc[0].number_input("Distancia de eyección di (m)", 0.0, 10.0, 1.2, 0.1)
         ubic = cc[1].selectbox("Ubicación del bloque", list(ae.Q_UBICACION), index=1)
         fs = cc[2].number_input("FS de energía", 1.0, 5.0, 2.0, 0.1)
-        cc = st.columns(2)
+        cc = st.columns(3)
+        area = cc[2].number_input("Área que cubre el bloque (m²)", 0.1, 100.0, 1.0, 0.1, help="Superficie de la pared de donde sale la masa. El ejemplo del libro equivale a 1 m².")
         ci = cc[0].slider("Ci (0.2 a 0.4)", 0.2, 0.4, 0.4, 0.01)
         phi = cc[1].slider("φ (0.53 a 1.14)", 0.53, 1.14, 0.53, 0.01)
-        e = ae.estallido(ml, r, m, di, ae.Q_UBICACION[ubic], ci, phi, fs)
+        e = ae.estallido(ml, r, m, di, ae.Q_UBICACION[ubic], ci, phi, fs, area)
         metric_row([("R0 (m)", f"{e.r0:.2f}"), ("PPV (m/s)", f"{e.ppv:.2f}"),
-                    ("Ekt (kJ)", f"{e.ekt:.1f}"), ("Demanda FS·Ekt (kJ)", f"{e.demanda:.1f}")])
+                    ("Ekt (kJ/m²)", f"{e.ekt:.1f}"), ("Demanda FS·Ekt (kJ/m²)", f"{e.demanda:.1f}")])
         st.info(f"Intensidad del daño (Cuadro N°26): **{e.intensidad}**")
+        esp = m / 1000 / datos()["gamma"] / area
+        st.caption(f"Con esa área, la masa equivale a una capa de {esp:.2f} m de roca.")
+        if e.ekt <= 0:
+            st.info(f"La energía cinética no alcanza para levantar el bloque {di:.1f} m desde el piso: a esa distancia no hay demanda.")
         if e.eg:
             st.caption(f"Componente cinética {e.ek:.1f} kJ + gravitatoria {e.eg:.1f} kJ.")
 
@@ -44,9 +49,9 @@ def render():
             lo, hi = ae.ELEMENTOS_ENERGIA[el]
             energias[el] = st.slider(f"{el} (kJ/m²)", float(lo), float(hi), (lo + hi) / 2, 0.5) if hi > lo else float(lo)
         cap = ae.capacidad_sistema(energias)
-        metric_row([("Capacidad del sistema (kJ)", f"{cap:.1f}"), ("FS de energía", f"{cap / e.ekt:.2f}" if e.ekt else "—")])
-        veredicto(cap >= e.demanda, "El sistema absorbe la demanda" if cap >= e.demanda
-                  else f"Faltan {e.demanda - cap:.1f} kJ: agregar elementos dúctiles")
+        metric_row([("Capacidad del sistema (kJ/m²)", f"{cap:.1f}"), ("FS de energía", f"{cap / e.ekt:.2f}" if e.ekt else "—")])
+        veredicto(cap >= e.demanda, "El sistema absorbe la demanda" if cap >= e.demanda and e.ekt > 0 else "Sin demanda de energía en este caso" if e.ekt <= 0
+                  else f"Faltan {e.demanda - cap:.1f} kJ/m²: agregar elementos dúctiles")
         st.dataframe(pd.DataFrame([{"Elemento": k, "Energía (kJ/m²)": f"{v[0]}–{v[1]}" if v[1] > v[0] else f"{v[0]}"}
                                    for k, v in ae.ELEMENTOS_ENERGIA.items()]), hide_index=True, width="stretch")
         st.caption("Energías de los Cuadros N°27 y 28 (rangos de referencia).")

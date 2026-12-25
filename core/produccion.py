@@ -144,11 +144,24 @@ class ProdOptions:
 
 
 def _burden(o: ProdOptions, rock: Rock, ex: Explosive, L, q, f, log, fase):
-    D = o.D_mm
+    """Burden máximo y práctico. Con cartuchos, el diámetro que cuenta es el del taladro lleno con esa misma carga por metro."""
+    D = ex.De_eq(o.D_mm)
+    if D < 0.95 * o.D_mm:
+        log.add(fase, "Diámetro equivalente de la carga", "D_eq", D, "mm", f"√(4q/(π·ρe)): el cartucho no llena el taladro de {o.D_mm:.0f} mm")
+    Bm, B = _criterio(o, rock, ex, L, q, f, log, fase, D)
+    if B < 0.3 * Bm:
+        B = 0.3 * Bm
+        log.add(fase, "Burden práctico acotado", "B", B, "m", "la desviación se come más de 70 % del máximo: se toma 0.3·B_max")
+        log.aviso = (f"La desviación de los taladros ({L:.0f} m) se come casi todo el burden máximo ({Bm:.2f} m): el burden práctico de {B:.2f} m es solo "
+                     "orientativo. Usa explosivo a granel, más diámetro o taladros más cortos.")
+    return Bm, B
+
+
+def _criterio(o: ProdOptions, rock: Rock, ex: Explosive, L, q, f, log, fase, D):
     if o.criterion.startswith("Langefors"):
         Bm, ch = bmax_langefors(D, ex.rho, ex.rws, rock.c, f, o.SB)
         long_ = L > 10
-        B = Bm - (2 * D / 1000 + 0.02 * L if long_ else o.e_coll + o.alpha * L)
+        B = Bm - (2 * o.D_mm / 1000 + 0.02 * L if long_ else o.e_coll + o.alpha * L)
         log.add(fase, "Piedra máxima (Langefors)", "B_max", Bm, "m", f"D/33·√(ρe·PRP/(ĉ·f·S/B)), ĉ = {ch:.3f}, f = {f}")
         log.add(fase, "Piedra práctica", "B", B, "m", "B_max − 2D − 0.02L" if long_ else "B_max − e' − d_b·L")
         return Bm, B
@@ -158,7 +171,7 @@ def _burden(o: ProdOptions, rock: Rock, ex: Explosive, L, q, f, log, fase):
         log.add(fase, "Burden máximo (Holmberg, tajeo)", "B_max", Bm, "m", f"0.9·√(q·RWS/(Ĉ·f·S/B)), Ĉ = {ch:.3f}")
         log.add(fase, "Burden práctico", "B", Bm - F, "m", "B_max − (e' + α·L)")
         return Bm, Bm - F
-    De = ex.De_mm or D
+    De = ex.De_mm or o.D_mm
     if o.criterion.startswith("Konya"):
         B0 = konya_burden(De, ex.rho, rock.rho, o.konya_eq, o.stv)
         B = B0 * o.Kd * o.Ks * o.Kr
@@ -196,8 +209,8 @@ def _burden(o: ProdOptions, rock: Rock, ex: Explosive, L, q, f, log, fase):
 
 def burden_table(rock: Rock, ex: Explosive, o: ProdOptions, L: float, q: float) -> pd.DataFrame:
     """Compara el burden de todos los criterios para el mismo diámetro y explosivo."""
-    D = o.D_mm
-    De = ex.De_mm or D
+    D = ex.De_eq(o.D_mm)
+    De = ex.De_mm or o.D_mm
     rows = []
     try:
         rows.append(("Langefors (LJ)", bmax_langefors(D, ex.rho, ex.rws, rock.c, o.f, o.SB)[0], "D/33·√(ρe·PRP/(ĉ·f·S/B))"))
@@ -424,7 +437,7 @@ def _run(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
             Ls.append((L, L - s0, sum((b - a) * qq for a, b, qq in cargas)))
             ux, uz = (tx - cy) / L, (ty - cz) / L
             for i in range(nr):
-                X0 = (i + 0.5) * B
+                X0 = (i + 1) * B                      # el primer anillo tiene su burden completo
                 if i == 0:
                     lines2d.append(([cy, tx], [cz, ty]))
                     feed2d.append(([dp[0], cy], [dp[1], cz]))
@@ -812,6 +825,12 @@ def _run(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
             res.summary[f"Ley diluida ({dm['unit']})"] = dm["grade_dil"]
         for k, v in (dm.get("rp") or {}).get("summary", {}).items():
             res.summary[k] = v
+    if getattr(lg, "aviso", None):
+        res.warnings.append(lg.aviso)
+    if ex.De_eq(o.D_mm) < 0.6 * o.D_mm:
+        res.warnings.append(f"El cartucho llena poco el taladro de {o.D_mm:.0f} mm: equivale a uno de {ex.De_eq(o.D_mm):.0f} mm lleno. " + (
+            "El VCR necesita una carga que llene el taladro: usa explosivo a granel o cartuchos de ese diámetro." if m == PROD_METHODS[3] else
+            "La malla sale cerrada; con explosivo a granel o cartuchos más gruesos se abre."))
     res.frag = dict(B=frag["B"], S=frag["S"], q=frag["q"], Lc=max(frag["Lc"], 0.2), H=frag["H"], d_mm=o.D_mm,
                     W=o.e_coll + o.alpha * frag["H"], rws=ex.rws * 100, modo="optimizar", B_limit=frag["limit"],
                     K_override=frag.get("K_override"), zona="producción")

@@ -5,7 +5,7 @@ from comun.macizo import o_ejemplo
 from calculos import taladros_largos as tl
 from calculos import dibujo3d
 from vistas.dibujo import ver
-from vistas.comun import metric_row
+from vistas.dibujo import metric_row
 
 
 def render():
@@ -32,21 +32,26 @@ def render():
             b1 = float(b1_txt) if b1_txt.strip() else None
         except ValueError:
             b1 = None
-        s = tl.diseno_slot(phi1, phi2, int(n_al), lt, rho, rmr, rqd, rws, desv, emb, b1=b1)
-        metric_row([("Avance con 1 alivio (m)", f"{s.l_un_alivio:.2f}"), ("Ø equivalente (m)", f"{s.phi3:.3f}"),
-                    ("Avance con Ø3 (m)", f"{s.l_equivalente:.2f}"), ("Error de perforación (m)", f"{s.ep:.2f}")])
-        metric_row([("CE Ashby (kg/m³)", f"{s.ce:.3f}"), ("c sueca", f"{s.c:.3f}"),
-                    ("q1 (kg/m)", f"{s.q1:.2f}"), ("Carga/taladro (kg)", f"{s.carga_taladro:.1f}")])
-        st.dataframe(pd.DataFrame([{"Sección": x.n, "Abertura Ah (m)": round(x.abertura, 2),
-                                    "Burden B (m)": round(x.burden, 2), "Burden práctico B' (m)": round(x.practico, 2)}
-                                   for x in s.secciones]), hide_index=True, width="stretch")
-        ver(dibujo3d.slot(s, phi1, phi2, int(n_al), lt), "v3_slot", "La posición de los alivios es ilustrativa. Los taladros usan el burden práctico B'.")
-        if s.l_equivalente < lt:
-            st.info(f"Con {n_al} alivios el avance teórico es {s.l_equivalente:.1f} m; el resto se compensa "
-                    "con la secuencia de salida (pestaña siguiente).")
-        st.caption("Taco = 10·Ø1. La carga se calcula con B y la malla se marca con B' = B − Ep. "
-                   "El ejemplo 15 escribe √6 alivios pero su Ø3 = 0.43 m corresponde a 8.")
-        ss.ce_tl = s.ce
+        try:
+            s = tl.diseno_slot(phi1, phi2, int(n_al), lt, rho, rmr, rqd, rws, desv, emb, b1=b1)
+        except ValueError as e:
+            s = None
+            st.error(str(e))
+        if s:
+            metric_row([("Avance con 1 alivio (m)", f"{s.l_un_alivio:.2f}"), ("Ø equivalente (m)", f"{s.phi3:.3f}"),
+                        ("Avance con Ø3 (m)", f"{s.l_equivalente:.2f}"), ("Error de perforación (m)", f"{s.ep:.2f}")])
+            metric_row([("CE Ashby (kg/m³)", f"{s.ce:.3f}"), ("c sueca", f"{s.c:.3f}"),
+                        ("q1 (kg/m)", f"{s.q1:.2f}"), ("Carga/taladro (kg)", f"{s.carga_taladro:.1f}")])
+            st.dataframe(pd.DataFrame([{"Sección": x.n, "Abertura Ah (m)": round(x.abertura, 2),
+                                        "Burden B (m)": round(x.burden, 2), "Burden práctico B' (m)": round(x.practico, 2)}
+                                       for x in s.secciones]), hide_index=True, width="stretch")
+            ver(dibujo3d.slot(s, phi1, phi2, int(n_al), lt), "v3_slot", "La posición de los alivios es ilustrativa. Los taladros usan el burden práctico B'.")
+            if s.l_equivalente < lt:
+                st.info(f"Con {n_al} alivios el avance teórico es {s.l_equivalente:.1f} m; el resto se compensa "
+                        "con la secuencia de salida (pestaña siguiente).")
+            st.caption("Taco = 10·Ø1. La carga se calcula con B y la malla se marca con B' = B − Ep. "
+                       "El ejemplo 15 escribe √6 alivios pero su Ø3 = 0.43 m corresponde a 8.")
+            ss.ce_tl = s.ce
 
     with t2:
         cc = st.columns(3)
@@ -112,8 +117,8 @@ def render():
         st.caption("Cada tramo de LCOU lleva su propio detonador con un retardo distinto.")
         st.subheader("Fragmentación (Kuz-Ram)")
         cc = st.columns(3)
-        ce = cc[0].number_input("CE / Kt (kg/m³)", 0.05, 3.0, float(round(ss.get("ce_tl", 0.35), 3)))
-        qe = cc[1].number_input("Qe = q1·Lc (kg)", 0.1, 500.0, float(round(r.q_lineal * lt3, 1)))
+        ce = cc[0].number_input("CE / Kt (kg/m³)", 0.05, 3.0, min(max(float(round(ss.get("ce_tl", 0.35), 3)), 0.05), 3.0))
+        qe = cc[1].number_input("Qe = q1·Lc (kg)", 0.1, 500.0, min(max(float(round(r.q_lineal * max(lt3 - taco, 0.0), 1)), 0.1), 500.0))
         rws_in = cc[2].number_input("RWS (%)", 50.0, 200.0, rws_pct)
         a = tl.factor_roca_a(ce)
         x = tl.kuz_ram(a, ce, qe, rws_in)
@@ -121,3 +126,5 @@ def render():
         metric_row([("Factor de roca A", f"{a:.2f}"), ("Tamaño medio X50 (cm)", f"{x:.2f}")])
         (st.success if x <= objetivo else st.warning)(
             f"X50 = {x:.1f} cm {'≤' if x <= objetivo else '>'} {objetivo:.0f} cm de la operación")
+        st.caption(f"Usa Kt^(−0.8), la forma de Kuznetsov: más explosivo da fragmentos más chicos. El libro imprime Kt^(+0.8), con lo que saldría {tl.kuz_ram(a, ce, qe, rws_in, True):.1f} cm. "
+                   "X50 es el tamaño medio: la mitad de la roca queda más gruesa." + (" Con menos de 0.1 kg/m³ el factor A no es válido." if ce < .1 else ""))

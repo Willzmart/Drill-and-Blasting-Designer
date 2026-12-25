@@ -11,7 +11,7 @@ from comun import estructuras, labor_ui, macizo, memoria
 from core.sections import GALLERY_TYPES
 from nucleo import escena as E
 from nucleo import evidencia as ev
-from vistas.comun import metric_row, veredicto
+from vistas.dibujo import metric_row, veredicto
 from vistas.dibujo import ver
 
 COLS = ["Labor", "x (m)", "y (m)", "z (m)", "Azimut (°)", "Pendiente (%)", "Largo (m)", "Ancho (m)", "Alto (m)"]

@@ -152,6 +152,48 @@ def kuzram(p, t):
     return N(A=A, x50=x50, n=n, xc=xc, p80=xc * math.log(5) ** (1 / n), pasa=lambda x: 1 - np.exp(-((x / xc) ** n)))
 
 
+# xP-frag: Ouchterlony y Sanchidrián (2019), ec. 85. Los parámetros se leyeron de sus figuras 15 y 16 (curvas suavizadas); κ sigue su ecuación 80.
+_XP = np.array([(5, .11, 4.93, 3.60, .25, .91, .778, .0364, .0278), (10, .25, 2.50, 1.83, .54, .935, .773, .0371, .0298), (15, .43, 1.75, 1.25, .68, .90, .769, .0376, .0311),
+                (20, .62, 1.38, .95, .77, .86, .766, .0378, .0320), (30, 1.04, 1.03, .65, .91, .79, .760, .0377, .0330), (40, 1.50, .87, .50, 1.00, .77, .753, .0375, .0337),
+                (50, 2.00, .77, .41, 1.08, .81, .746, .0375, .0345), (60, 2.52, .71, .35, 1.13, .88, .739, .0375, .0357), (70, 3.08, .66, .31, 1.16, .96, .733, .0372, .0370),
+                (80, 3.65, .625, .275, 1.185, 1.07, .727, .0357, .0376), (90, 4.25, .585, .25, 1.20, 1.25, .719, .0312, .0368), (100, 4.87, .53, .23, 1.21, 1.60, .712, .0190, .0345)])
+
+
+def xpfrag(B, S, H, inc, q, en, ucs, E, vp, dt, sj=None, jo=1.):
+    """Tamaños xP (m) de un banco. q en kg/m³, en en MJ/kg, ucs en MPa, E en GPa, vp en m/s, dt: retardo entre taladros (ms), sj: separación de juntas (m),
+    jo: orientación de Lilly (0.25 a 1). sj se compara con el burden (Sanchidrián y Ouchterlony, 2017)."""
+    P, k, as_, ao, h, la, d1, d2, d3 = _XP.T
+    Lc = math.sqrt(H * S)
+    ka = .161 + .363 * np.maximum(100 / P - 1, 0) ** (1 / 2.74)
+    pt = vp * dt / 1000 / S
+    ft = d1 + (1 - d1 - d2 * pt) * np.exp(-d3 * pt)
+    jf = np.minimum(sj / B if sj else 9e9, as_) + ao * jo
+    x = Lc * k * jf * (B / Lc / math.cos(math.radians(inc))) ** h * ((ucs * 1e6) ** 2 / (2 * E * 1e9) / (q * en * 1e6 * Lc ** la)) ** ka * ft
+    x = np.maximum.accumulate(x)
+    f = lambda p: float(np.exp(np.interp(p, P, np.log(x))))
+    return N(P=P, x=x, p20=f(20), x50=f(50), p80=f(80), pasa=lambda z: np.interp(np.log(np.maximum(z, 1e-9)), np.log(x), P / 100, left=0., right=1.))
+
+
+def hudaverdi(B, S, H, D, T, q, xb, E):
+    """P50 (m) de Hudaverdi, Kuzu y Fisne (2012), ec. 7: 62 voladuras con ANFO en seis minas de roca de módulo bajo. D en m, q en kg/m³ de ANFO, xb: bloque
+    natural medio (m), E en GPa. Devuelve (P50, lista de datos fuera del rango con que se ajustó)."""
+    x = .6 * (S / B) ** .547 * (H / B) ** .535 * (B / D) ** .427 * (T / B) ** -.101 * q ** -.115 * xb ** .434 * E ** -1.202
+    v = (("S/B", S / B, 1., 1.75), ("H/B", H / B, 1.67, 6.82), ("B/D", B / D, 17.9, 39.5), ("taco/B", T / B, .5, 1.75), ("carga", q, .26, 1.26), ("bloque", xb, .02, 2.35), ("E", E, 9.5, 32.))
+    return x, [n for n, a, lo, hi in v if not lo * .98 <= a <= hi * 1.02]
+
+
+def retardo(hs):
+    """Retardo típico (ms) entre taladros vecinos de una fila."""
+    d = [abs(b.ms - a.ms) for f in {h.r for h in hs} for v in [sorted((h for h in hs if h.r == f), key=lambda h: h.y)] for a, b in zip(v, v[1:]) if b.ms != a.ms]
+    return float(np.median(d)) if d else 0.
+
+
+def carga_konya(S, E):
+    """Carga lineal mínima del precorte (kg/m) para separación S (m) y módulo E (GPa): Konya y Konya (2020), ecuaciones 4 a 6. Vale desde 0.6 m."""
+    P = 2.8e7 * (S / .3048 / (40579 / E) ** .625) ** 2
+    return (P + 1372) / 26.4 * 6.479891e-5 / .3048
+
+
 def para_p80(p, obj):
     """Mayor burden que cumple el P80 objetivo, con S/B, taco y pasadura fijos."""
     s, D = p.S / p.B, p.D / 1000
@@ -481,7 +523,7 @@ def por_ce(p, H, CE, SB):
     l = max(0, L - T)
     lf = min(l, TT.lf[k] * D) if p.fon else 0
     Q = lf * (ql(p.fon.rho, p.D) if p.fon else 0) + (l - lf) * ql(p.col.rho, p.D)
-    B = math.sqrt(Q * c / (SB * H * CE))
+    B = max(math.sqrt(Q * c / (SB * H * CE)), .3)
     return N(B=r2(B), S=r2(SB * B), T=r2(T), J=r2(J), lf=r2(lf))
 
 
@@ -907,7 +949,7 @@ def cinematica(P, az, tal, H, g, cap, FSo):
 def control(h, p, m):
     """Recalcula la carga con la longitud medida y revisa el agua. m = N(l, w, c) o None."""
     def c1(v):
-        return f"{v:.1f}".replace(".", ",")
+        return f"{v:.1f}"
     L, m = h.t.L, m or N()
     Lr = m.l if (m.l or 0) > 0 else L
     d, qk, av = Lr - L, h.t.Q, []

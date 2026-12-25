@@ -17,6 +17,7 @@ from . import cuadros as cq
 from . import madera_practica as mp
 from . import pernos as p
 from . import shotcrete as sh
+from nucleo import evidencia as ev
 
 
 @dataclass
@@ -64,6 +65,7 @@ class DatosLabor:
     patilla: float = 0.30
     # arcos noruegos
     espaciamiento_arcos: float = 1.0
+    fc_arcos: float = 1.7        # factor de carga: E.060 usa 1.7 para empujes de terreno
     # shotcrete
     fc_shotcrete: float = 210.0
     espesor_shotcrete_cm: float = 7.62
@@ -100,6 +102,7 @@ class ResultadoLabor:
     criterio_usado: str
     martin: c.ResultadoMartin
     peso_por_metro: float  # t/m (presión · ancho)
+    nota_criterio: str = ""
     h_carga: float = 0.0   # m, altura equivalente de roca cargada
     lp_min: float = 0.0    # m
     opciones: list = field(default_factory=list)
@@ -128,6 +131,11 @@ def disenar_labor(d: DatosLabor) -> ResultadoLabor:
         usado = max(cargas, key=cargas.get)
     else:
         usado = d.criterio_carga
+    nota_criterio = ""
+    if cargas[usado] <= 1e-6:                    # p. ej. Martin sin zona plástica, o Unal con RMR 100
+        otro = max(cargas, key=cargas.get)
+        nota_criterio = f"«{usado}» no da carga en este caso. Se diseña con «{otro}», la mayor de las demás."
+        usado = otro
     pres = cargas[usado]
     w = pres * d.ancho  # t por metro de avance
     # Longitud mínima de perno: altura de la zona que genera la carga + 1 m de
@@ -137,16 +145,18 @@ def disenar_labor(d: DatosLabor) -> ResultadoLabor:
     lp_min = max(h_carga, d.dano) + 1.0
 
     res = ResultadoLabor(sv, s1, s2, direc, clase, q, cargas, pres, usado, martin, w, h_carga, lp_min)
+    res.nota_criterio = nota_criterio
 
     # 3a. Pernos helicoidales
     fy = p.ACEROS_HELICOIDAL[d.acero_helicoidal]
     helic = p.perno_helicoidal(d.perno_helicoidal_mm, fy, 200, p.diametro_taladro_recomendado(d.perno_helicoidal_mm, True), 285)
     _agregar_pernos(res, f"Perno helicoidal {d.perno_helicoidal_mm:.0f} mm {d.acero_helicoidal.split(' (')[0]}",
-                    helic.capacidad_kg / 1000, w, d, lp_min)
+                    helic.capacidad_kg / 1000, w, d, lp_min, 0.1 * 285 * 3.1416 * p.diametro_taladro_recomendado(d.perno_helicoidal_mm, True) / 10 * 100 / 1000)
 
     # 3b. Pernos de fricción
     fr = p.perno_tubular(**p.PERNOS_FRICCION[d.perno_friccion])
-    _agregar_pernos(res, d.perno_friccion.split(" (")[0], fr.capacidad_kg / 1000, w, d, lp_min)
+    adh, _ = ev.adherencia("Split Set 39 mm" if d.perno_friccion.startswith("Split") else "Inflable tipo Swellex", d.rmr)
+    _agregar_pernos(res, d.perno_friccion.split(" (")[0], fr.capacidad_kg / 1000, w, d, lp_min, adh, 3.0 if d.perno_friccion.startswith("Split") else 6.0)
 
     # 3c. Cimbras H (Biron)
     r = d.ancho / 2
@@ -196,7 +206,7 @@ def disenar_labor(d: DatosLabor) -> ResultadoLabor:
     # 3e. Arco noruego (sección mínima que resiste el |M| máximo de Biron)
     if h_hast > 0:
         bn = ci.biron(pres * d.espaciamiento_arcos, r, h_hast, sigma_sf)
-        mu = bn.m_max_abs
+        mu = d.fc_arcos * bn.m_max_abs
         arco = None
         for hh in range(23, 61, 2):
             dd = an.peralte_efectivo(hh, 4.0, 0.95, 1.59)
@@ -208,7 +218,7 @@ def disenar_labor(d: DatosLabor) -> ResultadoLabor:
             hh, sec = arco
             n = an.n_varillas(sec.as_traccion, '5/8"')
             res.opciones.append(Opcion("Arco noruego", f"Sección 28 × {hh} cm @ {d.espaciamiento_arcos:.2f} m",
-                                       f"Mu = {mu:.2f} t·m · {n} Ø 5/8\" en tracción (As {sec.as_traccion:.2f} cm²)", True,
+                                       f"Mu = {d.fc_arcos:.1f}·M = {mu:.2f} t·m · {n} Ø 5/8\" en tracción (As {sec.as_traccion:.2f} cm²)", True,
                                        "Para roca mala a muy mala; reemplaza a las cimbras" + (f" · {aprox}" if aprox else ""),
                                        dibujo=dict(arco_cm=hh, arco_esp=d.espaciamiento_arcos)))
         else:
@@ -225,12 +235,29 @@ def disenar_labor(d: DatosLabor) -> ResultadoLabor:
     return res
 
 
-def _agregar_pernos(res: ResultadoLabor, nombre: str, cap: float, w: float, d: DatosLabor, lp_min: float):
-    mz = p.diseno_malla(w, cap, d.fs_pernos, d.ancho, d.longitud)
+LARGOS = (1.5, 1.8, 2.1, 2.4, 3.0, 3.6, 4.2, 6.0)
+
+
+def _agregar_pernos(res: ResultadoLabor, nombre: str, acero: float, w: float, d: DatosLabor, lp_min: float, adh: float,
+                   largo_max: float = 6.0):
+    """acero: capacidad del acero (t); adh: adherencia (t por metro anclado fuera de la zona suelta). Manda la menor.
+    Toma el perno más corto con malla de 0.8 m o más; si ninguno llega, el más largo."""
+    zona = lp_min - 1.0
+    largos = [L for L in LARGOS if lp_min + 0.1 <= L <= largo_max]
+    if not largos:
+        res.opciones.append(Opcion("Pernos", nombre, f"Se necesitan {lp_min + 0.1:.1f} m para anclar 1 m fuera de la zona suelta", False,
+                                   f"No se fabrican de más de {largo_max:.1f} m: usa pernos cementados o cables"))
+        return
+    for long_com in largos:
+        ancl = long_com - 0.1 - zona             # 10 cm quedan fuera para platina y tuerca
+        cap = min(acero, adh * ancl)
+        mz = p.diseno_malla(w, cap, d.fs_pernos, d.ancho, d.longitud)
+        if mz.espaciamiento >= 0.8:
+            break
     practico = mz.espaciamiento >= 0.8
-    long_com = next((L for L in (1.5, 1.8, 2.1, 2.4, 3.0, 3.6, 4.2, 6.0) if L >= lp_min + 0.1), lp_min + 0.1)
+    manda = "acero" if acero <= adh * ancl else f"adherencia: {adh:.1f} t/m en {ancl:.1f} m anclados"
     res.opciones.append(Opcion(
         "Pernos", f"{nombre} L = {long_com:.1f} m, malla {mz.espaciamiento:.2f} × {mz.espaciamiento:.2f} m",
-        f"{mz.pernos_por_m:.2f} pernos/m · {mz.total:,} pernos en {d.longitud:.0f} m · cap. {cap:.1f} t",
+        f"{mz.pernos_por_m:.2f} pernos/m · {mz.total:,} pernos en {d.longitud:.0f} m · cap. {cap:.1f} t ({manda})",
         practico, "" if practico else "Malla más cerrada que 0.8 m: poco práctica, combinar con otro sistema",
         dibujo=dict(pernos_long=long_com, pernos_esp=mz.espaciamiento, pernos_nombre=nombre)))

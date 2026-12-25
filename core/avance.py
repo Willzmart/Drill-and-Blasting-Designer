@@ -102,7 +102,7 @@ def run_avance(section, rock: Rock, drill: Drill, exm: Explosive, exc: Explosive
     lg.add(F0, "Error de perforación", "F", F, "m", eqF)
     lg.add(F0, "Factor de volabilidad", "K_v", rock.Kv, "", "1.96 − 0.27·ln(RQD·JSF)")
     lg.add(F0, "Presión de detonación", "PD", exm.PD, "MPa", "ρe·10⁻⁶·VOD²/4")
-    lg.add(F0, "Resistencia a tracción dinámica", "S_td", rock.Std, "MPa", "4.5·10.197·0.08·σci")
+    lg.add(F0, "Resistencia a tracción dinámica", "S_td", rock.Std, "kg/cm²", "4.5·10.197·0.08·σci")
     lg.add(F0, "Consumo específico", "C.E", rock.CE, "kg/m³", "0.56·ρr·tan(5+RMR/2)/∛((115−RQD)/3.3)")
     c = lg.add(F0, "Constante sueca de roca", "c", rock.c, "kg/m³", "0.8784·C.E + 0.0052")
     lg.add(F0, "Impedancia explosivo/roca", "n_z", exm.rho * exm.vod / (rock.rho * rock.Vp), "",

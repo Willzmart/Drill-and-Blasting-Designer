@@ -44,7 +44,7 @@ INF = {
     "orna": N(n="Roca ornamental", g="Cantera", r="Manual, 25-9", d="Corte de bloques de granito o mármol"),
     "trinchera": N(n="Trinchera de carretera", g="Obra civil", r="Manual, 21-2 A", d="Desmonte entre dos taludes", obj=1, pared=1, cara=1, aire=1),
     "ladera": N(n="Carretera a media ladera", g="Obra civil", r="Manual, 21-2 B", d="Verticales y zapateras horizontales", f=["Lz"], pared=1, cara=1, aire=1),
-    "zanja": N(n="Zanja", g="Obra civil", r="Manual, 21-3", d="De 0,8 a 3 m de ancho y hasta 5 m de fondo", f=["AZ", "lgz"], oc=["tres", "nt", "S"], fc=1),
+    "zanja": N(n="Zanja", g="Obra civil", r="Manual, 21-3", d="De 0.8 a 3 m de ancho y hasta 5 m de fondo", f=["AZ", "lgz"], oc=["tres", "nt", "S"], fc=1),
     "nivel": N(n="Nivelación de terreno", g="Obra civil", r="Manual, 21-5", d="Cortes bajos con altura variable", f=["Hf"]),
     "cimen": N(n="Cimentación", g="Obra civil", r="Manual, 21-6", d="Excavación sin cara libre, con cuele en V", oc=["tres"]),
     "prevol": N(n="Prevoladura", g="Apoyo", r="Manual, 21-7", d="Aflojar la roca para tractor o pala", f=["maq"], oc=["lf", "fon"]),
@@ -60,7 +60,7 @@ PK = ("D H inc col fon B S T J lf met nf nt tres sal trb trf fcol pared med ang 
 def fx(v, d=1):
     if v is None or not math.isfinite(v):
         return "—"
-    return f"{v:,.{d}f}".replace(",", "\u00a0").replace(".", ",")
+    return f"{v:,.{d}f}".replace(",", "\u00a0")
 
 
 def fm(v):
@@ -237,6 +237,12 @@ def calcular(S):
     R.tap = sum(1 for h in R.todos if h.t.aire)
     R.sq = M.tiempos(hs, p, R.pc)
     R.k, R.kz, R.bi = M.kuzram(pk, R.t), m.kz is not False, M.lilly(p)
+    R.xp, R.sj = None, None
+    if R.kz:                                                     # separación media: la de las familias mapeadas o la que corresponde a JPS
+        s = [f.s for f in R.fam.out if f.s and f.s > 0] if R.get("fam") else []
+        R.sj = sum(s) / len(s) if s else {10: .05, 20: .5}.get(p.jps)
+        R.dtl = M.retardo([h for h in hs if not h.buf])
+        R.xp = M.xpfrag(pk.B, pk.S, pk.H, p.inc or 0, R.t.CE, R.t.MJ / R.t.Q, p.ucs, p.E, p.vp, R.dtl, R.sj, min(1., p.jpo / 40))
     R.ppv, R.lim = M.ppv(S["dist"], R.sq.mic, S["Kv"], S["nv"]), M.limite(S["nor"], S["frec"])
     R.wm, R.proy = M.wmax(S["dist"], R.lim, S["Kv"], S["nv"]), M.proyeccion(S["D"], t.CE)
     R.Qc, R.Qf, R.V, R.m = (sum(h.t[k] for h in hs) for k in ("Qc", "Qf", "V", "L"))
@@ -380,7 +386,7 @@ def avisos_diseno(S, R):
     if p.pared:
         x(s.nf < 2 and p.buf, "Se necesitan al menos dos filas para tener buffer.", 1)
         x(s.nf > 3, f"Son {s.nf} filas contra el talud final; el manual recomienda no más de 3.")
-        x(not .33 <= s.dbp <= .5, "El manual pone el precorte entre 0,33 y 0,5 veces B de la última fila.")
+        x(not .33 <= s.dbp <= .5, "El manual pone el precorte entre 0.33 y 0.5 veces B de la última fila.")
         x(s.pre and not 8 <= s.sPre <= 12, f"Precorte a {fx(s.sPre)} diámetros; el manual trabaja entre 8 y 12.")
         if R.pc:
             g, L, d = M.ang_precorte(p), R.pre.L, R.pc[0].x - max(h.x for h in R.hs)
@@ -411,7 +417,7 @@ def avisos_diseno(S, R):
     if s.mod == "zanja":
         x(R.kgm3 > 1.25 * M.ce_zanja(p, s.nt), f"El consumo sale en {fx(R.kgm3, 2)} kg/m³ porque la carga de fondo mínima ya supera lo recomendado. Prueba menor diámetro.", 1)
         x(True, "Zanja confinada: usa protección contra proyecciones si hay viviendas o vías cerca.")
-        x(not .8 <= s.AZ <= 3, "El manual trata zanjas de 0,8 a 3 m de ancho.")
+        x(not .8 <= s.AZ <= 3, "El manual trata zanjas de 0.8 a 3 m de ancho.")
     if s.mod == "cimen":
         x(True, "No hay cara libre: el primer anillo abre el hueco en V. Espera más vibración y proyección hacia arriba.")
     if s.mod == "prevol":
@@ -422,8 +428,8 @@ def avisos_diseno(S, R):
     if s.mod in ("metal", "cantera", "trinchera"):
         x(not 20 <= s.B / D <= 40, f"El burden equivale a {fx(s.B / D, 0)} diámetros; lo usual es 20 a 40.", 1)
         x(s.H / s.B < 2, f"H/B = {fx(s.H / s.B)}: banco rígido, con riesgo de repiés y fragmentos gruesos.")
-        x(not 1 <= s.S / s.B <= 1.6, f"S/B = {fx(s.S / s.B, 2)}; en banco secuenciado se trabaja entre 1,1 y 1,4.")
-        x(s.J / s.B < .2, f"Pasadura de {fx(s.J / s.B, 2)} B. El manual sugiere 0,3 B en roca media.")
+        x(not 1 <= s.S / s.B <= 1.6, f"S/B = {fx(s.S / s.B, 2)}; en banco secuenciado se trabaja entre 1.1 y 1.4.")
+        x(s.J / s.B < .2, f"Pasadura de {fx(s.J / s.B, 2)} B. El manual sugiere 0.3 B en roca media.")
     return a
 
 
@@ -757,10 +763,10 @@ REFERENCIAS = [
     ("Paso de energía por fallas", "Valor medio de la tabla 17.2 del manual: absorbe 10, 30, 60 o 90 %. La PPV baja con la raíz. Es una aproximación, no una simulación de onda"),
     ("Tacos en fallas", "El manual pide retacado intermedio en intercalaciones blandas. El margen, el mínimo de 6 diámetros por tramo y el corrimiento de hasta ¼ de B son criterios prácticos por validar"),
     ("Talud", "Análisis cinemático y equilibrio límite de Hoek y Bray, pernos a 10° bajo la horizontal"), ("Volabilidad y consumo requerido", "Lilly 1986; manual, cap. 18"),
-    ("Fragmentación", "Kuz-Ram, Cunningham 1983 y 1987; manual, cap. 32. Se usa 14·B/D: el libro imprime 14·D/B"), ("Langefors", "c̄ = c + 0,05: el libro imprime 0,75, que no empalma con 0,07/B en B = 1,4 m"),
+    ("Fragmentación", "Kuz-Ram, Cunningham 1983 y 1987; manual, cap. 32. Se usa 14·B/D: el libro imprime 14·D/B"), ("Langefors", "c̄ = c + 0.05: el libro imprime 0.75, que no empalma con 0.07/B en B = 1.4 m"),
     ("Energía en la sección", "Kleine 1993"), ("Daño", "Holmberg y Persson 1979 y PPVc = σt·Vp/E, con K y α iniciales del simulador"),
     ("Retardos, buffer y precorte", "Manual, cap. 27 y 25-5. El ángulo del precorte es libre, de 0° a 90°"),
-    ("Inclinación por fila", "El burden de diseño se mantiene al nivel del piso. Los avisos de 1,4 B entre filas y 1 B al precorte son criterios prácticos por validar"),
+    ("Inclinación por fila", "El burden de diseño se mantiene al nivel del piso. Los avisos de 1.4 B entre filas y 1 B al precorte son criterios prácticos por validar"),
     ("Cámaras de aire", "Precorte: técnica ADP de la figura 25.27. Producción: el manual solo menciona separadores de aire; posición y largo son criterio de quien diseña"),
-    ("Vibraciones", "Devine; K = 1400 y n = 1,6 son del ejemplo del manual, no de tu mina. Ventana de 8 ms"), ("Límites", "USBM RI 8507 y DIN 4150-3, valores en cimentación"),
+    ("Vibraciones", "Devine; K = 1400 y n = 1.6 son del ejemplo del manual, no de tu mina. Ventana de 8 ms"), ("Límites", "USBM RI 8507 y DIN 4150-3, valores en cimentación"),
     ("Proyecciones", "Lundborg; manual, cap. 34. La recta por consumo se leyó de la figura 34.3"), ("Explosivos", "Valores típicos de densidad, energía, RWS y VOD. Reemplazar por ficha técnica")]

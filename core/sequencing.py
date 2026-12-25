@@ -214,13 +214,13 @@ def qmax_from_ppv(ppv_lim, D, K, beta):
 
 def shotcrete(fc_mpa, E_gpa=None, nu=0.2, rho=2400.0, K=267.57, alpha=1.62, Q=5.0):
     """Carpio cap. V: E = 15000·√f'c (kg/cm²); Vp = √(E(1−ν)/(ρ(1+ν)(1−2ν))); Vcrit = 0.1·f'c·Vp/E;
-    d = (K·Q^α / Vcrit)^(1/α)."""
+    d = √Q·(K/Vcrit)^(1/α), de PPV = K·(d/√Q)^(−α), la misma ley del secuenciamiento."""
     fc_kg = fc_mpa * 10.197
     if not E_gpa:
         E_gpa = 15000 * math.sqrt(fc_kg) / 10197.0
     Vp = math.sqrt(E_gpa * 1e9 * (1 - nu) / (rho * (1 + nu) * (1 - 2 * nu)))
     Vc = 0.1 * fc_mpa * Vp / E_gpa
-    d = (K * Q ** alpha / Vc) ** (1 / alpha)
+    d = math.sqrt(Q) * (K / Vc) ** (1 / alpha)
     return dict(E=E_gpa, Vp=Vp, Vcrit=Vc, d=d)
 
 

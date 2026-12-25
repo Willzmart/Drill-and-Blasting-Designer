@@ -5,7 +5,7 @@ from comun.macizo import o_ejemplo
 from calculos import cimbras as ci
 from calculos.dibujo import Sostenimiento
 from vistas import dibujo
-from vistas.comun import metric_row, veredicto
+from vistas.dibujo import metric_row, veredicto
 
 
 def render():
@@ -79,8 +79,11 @@ def render():
         kf = ci.KF[cc[1].selectbox("Roca del techo (Kf)", list(ci.KF), index=3)]
         o = ci.omega(hp, m, kt, kf)
         metric_row([("Convergencia K (%)", f"{o.k:.1f}"), ("Hinchazón K' (%)", f"{o.k_prima:.1f}"),
-                    ("Cierre lados Y (%)", f"{o.y:.1f}"), ("K'/K", f"{o.relacion:.2f}")])
-        st.success(f"Perfil recomendado: {o.recomendacion}")
+                    ("Cierre lados Y (%)", f"{o.y:.1f}"), ("K'/K", f"{o.relacion:.2f}" if o.k > 0 else "—")])
+        if o.k <= 0:
+            st.info("Con esta profundidad y esta roca la fórmula no da convergencia: la cimbra cedente no hace falta por este criterio.")
+        else:
+            st.success(f"Perfil recomendado: {o.recomendacion}")
         st.dataframe(pd.DataFrame(ci.OMEGAS).T.rename(columns={"peso": "kg/m", "S": "Sección (cm²)", "Sxx": "Sxx (cm³)"}),
                      width="stretch")
         st.caption("La ec. 38 se imprime con 0.666·H; con 0.066·H se obtiene el 81.12 % del ejemplo 7, por eso la app usa 0.066.")

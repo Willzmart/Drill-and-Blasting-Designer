@@ -20,7 +20,7 @@ S = ss.S                                                          # entradas: ú
 EXPL = {k: e.n for k, e in M.EXP.items()}
 OPC = dict(
     col=EXPL, fon={"": "Ninguno", **EXPL}, rmd={10: "Friable", 20: "En bloques", 50: "Masivo"},
-    jps={10: "Menos de 0,1 m", 20: "0,1 a 1 m", 50: "Más de 1 m"},
+    jps={10: "Menos de 0.1 m", 20: "0.1 a 1 m", 50: "Más de 1 m"},
     jpo={10: "Horizontal", 20: "Buza hacia la cara libre", 30: "Rumbo normal al frente", 40: "Buza hacia el macizo"},
     tres={True: "Tresbolillo", False: "Cuadrada o rectangular"}, maq={i: m.n for i, m in enumerate(M.MAQ)},
     adPre={False: "Continua y desacoplada", True: "Al fondo con cámara de aire"},
@@ -448,7 +448,7 @@ def _ley():
         ss.msg = "Necesito al menos 3 registros válidos con distancias escaladas distintas, donde la PPV baje al alejarse."
         return
     S["Kv"], S["nv"] = M.r(q.K95, 1), M.r(q.n, 3)
-    ss.msg = f"{q.N} registros: K medio {fx(q.K, 0)}, n {fx(q.n, 2)}, R² {fx(q.r2, 2)}. Se usa K = {fx(q.K95, 0)}, la recta desplazada 1,645 desviaciones hacia el lado seguro."
+    ss.msg = f"{q.N} registros: K medio {fx(q.K, 0)}, n {fx(q.n, 2)}, R² {fx(q.r2, 2)}. Se usa K = {fx(q.K95, 0)}, la recta desplazada 1.645 desviaciones hacia el lado seguro."
 
 
 def seccion_salida():
@@ -501,8 +501,21 @@ def seccion_analisis():
     if R.kz:
         st.subheader(f"El 80 % pasa {fx(k.p80, 0)} cm y la mitad pasa {fx(k.x50, 0)} cm", anchor=False)
         figura(G.kuzram(R), "g_kr")
-        st.caption(f"Kuz-Ram: factor de roca {fx(k.A)} (0,12 × BI {fx(R.bi, 0)}), uniformidad {fx(k.n, 2)}, sobre 100 cm queda {fx((1 - float(k.pasa(100))) * 100)} %. "
+        st.caption(f"Kuz-Ram: factor de roca {fx(k.A)} (0.12 × BI {fx(R.bi, 0)}), uniformidad {fx(k.n, 2)}, sobre 100 cm queda {fx((1 - float(k.pasa(100))) * 100)} %. "
                    "Compáralo con tu análisis de imágenes o tu modelo de P80 y corrige el factor de roca.")
+        q = R.xp
+        st.caption(f"Línea azul, xP-frag (Sanchidrián y Ouchterlony, 2017): P20 {fx(100 * q.p20, 0)}, P50 {fx(100 * q.x50, 0)} y P80 {fx(100 * q.p80, 0)} cm. Se ajustó con 169 voladuras tamizadas y su error típico es de 20 %, contra 60 % de Kuz-Ram. "
+                   f"Usa la resistencia y el módulo de la roca, {'juntas cada ' + fx(R.sj, 2) + ' m' if R.sj else 'roca sin juntas'} y {fx(R.dtl, 0)} ms entre taladros. No usa el largo del taco.")
+        c = st.columns([1, 2])
+        lb = 1.45 / max(sum(1 / f.s for f in R.fam.out if f.s and f.s > 0) / 3, 1e-9) if any(f.s for f in R.fam.out) else 1.
+        xb = c[0].number_input("Bloque natural medio (m)", .05, 10., float(round(min(max(lb, .05), 10.), 2)), .05, key="an_xb", help="Tamaño medio de los bloques que separan las juntas en la cara. Si mapeaste familias, se estima con su separación.")
+        hu, fuera = M.hudaverdi(R.p.B, R.p.S, R.p.H, R.p.D / 1000, R.p.T, R.t.CE * R.t.MJ / R.t.Q / 3.8, xb, R.p.E)
+        if fuera:
+            c[1].caption(f"Hudaverdi y otros (2012) no aplica a este diseño: queda fuera de su rango en {', '.join(fuera)}. Se ajustó con roca de E entre 9.5 y 32 GPa.")
+        else:
+            c[1].metric("P50, Hudaverdi y otros (2012)", f"{fx(100 * hu, 0)} cm", help="Ecuación estadística de 62 voladuras con ANFO en seis minas. En otras 42 voladuras, casi todas de las mismas canteras, 73 % quedó dentro de ±30 %.")
+        st.caption(f"Estos modelos suponen el cebo cerca del fondo. A media columna, el P50 de Kuz-Ram pasaría de {fx(k.x50, 0)} a {fx(.923 * k.x50, 0)} cm y el P80 de {fx(k.p80, 0)} a {fx(.891 * k.p80, 0)} cm. "
+                   "Es un ajuste empírico del tajo Kevitsa (Chi y otros, 2024): 10 voladuras contra 27, con cargas y explosivos no del todo iguales.")
     else:
         st.info(dict(escollera="Kuz-Ram no aplica a la escollera: la fila sale instantánea y desacoplada. El reparto de bloques está en Diseño, según la tabla 20.10.",
                      rampa="Kuz-Ram no representa una rampa: cada fila tiene otra altura y otra malla, y las someras rompen como cráter. Un solo P80 sería engañoso.",

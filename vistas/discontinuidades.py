@@ -12,9 +12,10 @@ from calculos.dibujo_estructural import estereograma, figura_cuna_seccion, figur
 from comun import estructuras, macizo
 from comun.memoria import tabla as tabla_viva
 from calculos.dibujo import Sostenimiento, contorno
+from nucleo import evidencia as ev
 from nucleo import vistas3d
 from vistas.dibujo import ver
-from vistas.comun import metric_row, veredicto
+from vistas.dibujo import metric_row, veredicto
 
 COLS = ["Buzamiento (°)", "Dir. buzamiento (°)", "Persistencia (m)", "Abertura (mm)", "Espaciamiento (m)"]
 
@@ -222,7 +223,9 @@ def render():
         if perno.startswith("Helicoidal"):
             cap = pe.perno_helicoidal(19, 5270, 200, 38, 285).capacidad_kg / 1000
         else:
-            cap = pe.perno_tubular(**pe.PERNOS_FRICCION[perno]).capacidad_kg / 1000
+            tm = ev.adherencia("Split Set 39 mm" if perno.startswith("Split") else "Inflable tipo Swellex", macizo.datos()["rmr"])[0]
+            cap = min(tm * 1.0, pe.perno_tubular(**pe.PERNOS_FRICCION[perno]).capacidad_kg / 1000)
+            st.caption(f"Capacidad por adherencia: {tm:.1f} t/m en 1 m anclado detrás de la cuña. Con pernos más largos sería mayor; confírmala con ensayos de arranque.")
         esp = c2.number_input("Espaciamiento de pernos (m)", 0.5, 3.0, 1.5, 0.1, key="cu_e")
         fs_req = c3.number_input("FS requerido", 1.0, 3.0, 1.5, 0.1, key="cu_fs")
 
@@ -256,8 +259,8 @@ def render():
                     veredicto(True, f"{c.superficie}: estable sin sostenimiento (FS {c.fs:.2f})" if math.isfinite(c.fs)
                               else f"{c.superficie}: no tiene modo de falla cinemático")
                 else:
-                    veredicto(s.cumple, f"{c.superficie}: {s.pernos} pernos de {cap:.1f} t, L ≥ {s.long_min:.1f} m → "
-                              f"FS {s.fs:.2f}" + ("" if s.cumple else " (cerrar la malla o usar pernos de mayor capacidad)"))
+                    veredicto(s.cumple, f"{c.superficie}: {s.pernos} pernos de {cap:.1f} t, L ≥ {s.long_min:.1f} m → " +
+                              (f"FS {s.fs:.2f}" if math.isfinite(s.fs) else "la cuña ya no desliza") + ("" if s.cumple else " (cerrar la malla o usar pernos de mayor capacidad)"))
         c1, c2 = st.tabs(["Cuñas en 3D", "Sección"])
         with c1:
             st.plotly_chart(figura_cunas(cunas, ancho, alto, rumbo), width="stretch")

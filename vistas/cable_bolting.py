@@ -4,7 +4,7 @@ from comun.macizo import o_ejemplo
 from calculos import cable_bolting as cb
 from calculos import dibujo3d
 from vistas.dibujo import ver
-from vistas.comun import metric_row, veredicto
+from vistas.dibujo import metric_row, veredicto
 
 
 def render():
@@ -49,8 +49,8 @@ def render():
                     ("Cable en corona (m)", f"{it.lc_corona:.2f}"), ("Cable en hastiales (m)", f"{it.lc_hastial:.2f}")])
         r2 = cb.block_muerto(e2, it.ht, g2, cab2["fluencia"], cab2["rotura"], int(n2))
         metric_row([("ht Unal (m)", f"{it.ht:.2f}"), ("Block por taladro (t)", f"{r2.block:.2f}"),
-                    ("FS fluencia", f"{r2.fs_fluencia:.2f}"), ("E ec. 102 (m)", f"{it.e_ec102:.2f}")])
-        veredicto(r2.fs_fluencia >= fs2, f"FS = {r2.fs_fluencia:.2f}")
+                    ("FS fluencia", f"{r2.fs_fluencia:.2f}" if it.ht > 0 else "—"), ("E ec. 102 (m)", f"{it.e_ec102:.2f}")])
+        veredicto(r2.fs_fluencia >= fs2, f"FS = {r2.fs_fluencia:.2f}" if it.ht > 0 else "Con RMR 100 Unal no da carga que sostener")
         if it.lc_corona < it.ht:
             st.warning("El cable de la corona es más corto que la altura de perturbación: alargarlo.")
         ver(dibujo3d.interseccion(span, it.lc_corona, it.lc_hastial, e2), "v3_inter",

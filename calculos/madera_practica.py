@@ -159,6 +159,9 @@ def castillo(altura_m, largo_cm, ancho_cm, espesor_cm, n, psi, dureza, vuelo=Tru
                     ar, 2.41 - 0.33 * ar if ar >= 4.3 else 1.0, 1.0 if vuelo else 0.9, capas, H)
 
 
+ALTO_MAX = 110 * 0.0254 * 1.1                 # m: 10 % sobre lo ensayado; más arriba la correlación cae a cero y no sirve
+
+
 def avisos_castillo(c):
     o = []
     if not 2.5 <= c.ar <= 5:

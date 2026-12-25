@@ -4,7 +4,7 @@ import streamlit as st
 from calculos import shotcrete as sh
 from calculos import dibujo3d
 from vistas.dibujo import ver
-from vistas.comun import metric_row, veredicto
+from vistas.dibujo import metric_row, veredicto
 
 
 def render():

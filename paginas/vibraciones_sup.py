@@ -1,4 +1,5 @@
 """Vibraciones y onda aérea de la voladura de superficie."""
+import hashlib
 import io
 import math
 
@@ -37,6 +38,64 @@ def _usar_ms(a, b):
     ss.aviso_sup = f"Diseño actualizado: {a:g} ms entre taladros y {b:g} ms entre filas."
 
 
+def _tabla_csv(arch):
+    t = arch.getvalue().decode("utf-8", "ignore")
+    return pd.read_csv(io.StringIO(t), sep=None, engine="python", header=None).apply(pd.to_numeric, errors="coerce").dropna(how="all", axis=1).dropna()
+
+
+def _firma_diseno():
+    return hashlib.md5(repr([(h.id, round(h.x, 2), round(h.y, 2), h.ms, round(h.t.Q, 1)) for h in R.todos]).encode()).hexdigest()
+
+
+def _extraer_onda(p, n1, cs):
+    """Onda de un solo taladro a partir de los registros de la voladura del diseño actual."""
+    st.caption("Sube los registros de una voladura que se haya disparado **con este mismo diseño** (malla, cargas y tiempos). La app busca la onda de un taladro que, sumada, los reproduce. Con tres o más geófonos sale mucho mejor.")
+    A = st.file_uploader("Registros (CSV): tiempo en ms y una a tres columnas de velocidad en mm/s", type=["csv", "txt"], accept_multiple_files=True, key="vs_vol")
+    if not A:
+        if st.button("Probar con registros de ejemplo", key="vs_ej", help="Tres geófonos simulados con tu diseño y 5 % de ruido. K verdadera: 900."):
+            g, w = np.random.default_rng(3), V.semilla(14., 2.)
+            W = np.array([w, .6 * np.roll(w, 9) * (np.arange(len(w)) > 9), .4 * w[::-1] * np.linspace(1, 0, len(w))])
+            W, E = W / np.sqrt((W ** 2).sum(0)).max(), []
+            for d, a in ((200, 0), (350, 90), (500, 200)):
+                xy = V.ubicar(R, d, a, S["az"])
+                a_, t, v = V._llegadas(R, xy, 900., n1, cs)
+                y = np.pad(np.array([V.onda(a_, t + v, s) for s in W]), ((0, 0), (int(g.integers(20, 150)), 200)))
+                E.append(V.N(v=y + .05 * np.abs(y).max() * g.standard_normal(y.shape), xy=xy, n=f"Ejemplo a {d} m"))
+            _resolver_onda(E, n1, cs, .005, 400.)
+    else:
+        c = ["Registro", "Distancia (m)", "Azimut (°)"]
+        C = st.column_config.NumberColumn
+        d = tabla("vs_est", lambda: pd.DataFrame([[a.name, float(p.D), float(p.az)] for a in A], columns=c), [a.name for a in A], hide_index=True, width="stretch", disabled=c[:1],
+                  column_config={c[1]: C(min_value=1., max_value=20000., required=True), c[2]: C(min_value=0., max_value=360., required=True)})
+        q = st.columns(2)
+        dur = q[0].number_input("Duración de la onda de un taladro (ms)", 50., 2000., 400., 50.)
+        reg = q[1].select_slider("Suavizado", [.0005, .002, .005, .02, .05], .005, help="Más suavizado aguanta más ruido, pero baja la amplitud de la onda.")
+        if st.button("Extraer la onda", type="primary", key="vs_ex"):
+            E = []
+            for a, f in zip(A, d.to_dict("records")):
+                try:
+                    E.append(V.N(v=V.leer_registro(_tabla_csv(a)), xy=V.ubicar(R, f[c[1]], f[c[2]], S["az"]), n=a.name))
+                except Exception as x:  # noqa: BLE001
+                    st.error(f"{a.name}: {x}")
+            if E:
+                _resolver_onda(E, n1, cs, reg, dur)
+    o = ss.get("_onda_ext")
+    if o:
+        r = min(q.r for q in o.comp)
+        (st.success if r >= .8 else st.warning)(f"La onda extraída reproduce los registros con una correlación de {fx(r, 2)} en el peor caso. K de un solo taladro: **{fx(o.K, 0)}**, con n = {fx(o.n, 2)}." +
+                                                ("" if r >= .8 else " Es baja: revisa distancias, tiempos de salida, velocidad de la onda y que el diseño sea el que se disparó."))
+        st.plotly_chart(G.onda_unitaria(o.w, o.K), width="stretch", key="vs_uni")
+        i = st.selectbox("Comprobar con", range(len(o.nom)), format_func=lambda k: o.nom[k], key="vs_comp") if len(o.nom) > 1 else 0
+        st.plotly_chart(G.comprobacion(o.comp[min(i, len(o.comp) - 1)]), width="stretch", key="vs_cmp")
+        st.caption("La correlación mide el ajuste, no asegura que la onda sea única. Si puedes, dispara un taladro solo y compárala. Para usar su amplitud, escribe esa K en «K de un solo taladro».")
+
+
+def _resolver_onda(E, n1, cs, reg, dur):
+    with st.spinner("Buscando la onda…"):
+        o = V.extraer(R, E, n1, cs, dur, reg)
+    ss["_onda_ext"] = o.con(nom=[e.n for e in E], n=n1, firma=_firma_diseno())
+
+
 st.title("Vibraciones de superficie", anchor=False)
 sup.avisos()
 if R.aux or not R.ok:
@@ -46,7 +105,7 @@ if R.aux or not R.ok:
 Q, K, n = R.sq.mic, S["Kv"], S["nv"]
 st.caption(f"Usa el diseño actual: {len(R.todos)} taladros y {fx(Q, 0)} kg en la ventana de 8 ms más cargada. Ley del sitio: PPV = {fx(K, 0)}·(D/√Q)^−{fx(n, 2)}.")
 if (K, n) == (1400, 1.6):
-    st.warning("K = 1400 y n = 1,6 son del ejemplo del manual, no de tu mina. Calíbralos en «Ley del sitio» antes de decidir con estos resultados.")
+    st.warning("K = 1400 y n = 1.6 son del ejemplo del manual, no de tu mina. Calíbralos en «Ley del sitio» antes de decidir con estos resultados.")
 t1, t2, t3, t4, t5 = st.tabs(["Puntos a proteger", "Ley del sitio", "Onda elemental y retardos", "Onda aérea", "Daño al talud"])
 
 # ================================================================ PUNTOS
@@ -86,6 +145,16 @@ with t1:
             (st.error if c.v > c.lim else st.success)(f"Manda **{c.n}**: {fx(c.v)} de {fx(c.lim)} mm/s. La carga por retardo no debe pasar de **{fx(min(p.wm for p in ev), 0)} kg**; el diseño tiene {fx(Q, 0)} kg.")
             st.button(f"Usar {c.n} como punto del diseño", on_click=_usar_punto, args=(c.D, c.f, c.nor))
         sup.ver3d(G.mapa3d(R, K, n, Q, [(p.n, p.xy, p.v, p.lim) for p in pts]), "vs3d", "La altura es la PPV en escala logarítmica, no el relieve del terreno. Columna verde: cumple; roja: supera el límite.")
+        with st.expander("Edificios de varios pisos: deformación del muro"):
+            c = st.columns(4)
+            q = pts[[p.n for p in pts].index(c[0].selectbox("Punto", [p.n for p in pts], key="vs_ed"))]
+            al = c[1].number_input("Altura (m)", 3., 200., 15., 1., key="vs_eh")
+            fe = c[2].number_input("Frecuencia arriba (Hz)", 2., 100., 25., 1., key="vs_ef", help="La del movimiento en el último piso, no la de la roca. En el edificio medido estuvo entre 7 y 40 Hz.")
+            am = c[3].number_input("PPV arriba / PPV en roca", .1, 5., 1.2, .1, key="vs_ea", help="En el edificio medido, en la dirección corta: de 0.1 a 2.6, con mediana de 1.2. Bajó cuando la vibración de la roca subió.")
+            eps = V.deformacion_muro(q.v, al, fe, am)
+            (st.success if eps < 100 else st.warning if eps < 200 else st.error)(f"Deformación de corte: **{eps:.0f} microdeformaciones**. Las fisuras finas en revoques antiguos pueden empezar entre 100 y 200.")
+            st.caption("Estimación: desplazamiento del último piso entre la altura. Sale de un edificio de mampostería de cinco pisos junto a una excavación, donde midieron unas 12 microdeformaciones (Dowding y otros, 2015). "
+                       "No reemplaza el límite de PPV de la norma, que se ajustó con casas de uno y dos pisos.")
         with st.expander("Regla sin sismógrafo (OSMRE)"):
             st.dataframe(pd.DataFrame([{"Punto": p.n, "D/√Q del diseño": round(p.D / math.sqrt(Q), 1), "Mínimo exigido (m/kg^½)": round(V.osm(p.D)[1], 1),
                                         "Carga máx. (kg por 8 ms)": round((p.D / V.osm(p.D)[1]) ** 2)} for p in pts]), hide_index=True, width="stretch")
@@ -133,28 +202,60 @@ with t3:
         n1 = c[2].number_input("n de un solo taladro", .3, 4., float(n), .01)
         c = st.columns(3)
         cs = c[0].number_input("Velocidad de la onda en el terreno (m/s)", 200., 7000., 2500., 100.)
-        dis = c[1].number_input("Dispersión de los detonadores (% del tiempo)", 0., 10., 1.5, .1, help="Pirotécnicos: alrededor de 1 a 3 %. Electrónicos: cerca de 0,1 %.")
+        dis = c[1].number_input("Dispersión de los detonadores (% del tiempo)", 0., 10., 1.5, .1, help="Pirotécnicos: alrededor de 1 a 3 %. Electrónicos: cerca de 0.1 %.")
         fq = c[2].number_input("Frecuencia de la onda elemental (Hz)", 2., 150., float(p.f), 1.)
-        arch = st.file_uploader("Onda medida de un taladro (CSV: tiempo en ms, velocidad en mm/s). Opcional", type=["csv", "txt"], key="vs_onda")
+        ext = ss.get("_onda_ext")
+        of = ["Sintética", "Registro de un solo taladro", "Extraída de una voladura completa"]
+        fu = st.radio("Onda elemental", of, horizontal=True, key="vs_fuente")
         R1 = R
         if R.pc and not st.toggle("Incluir el precorte", value=True, help="Quítalo para comparar solo los retardos de producción."):
             R1 = R.con(todos=R.hs, pc=[])
         w = V.semilla(fq)
-        if arch is not None:
-            try:
-                o = pd.read_csv(io.StringIO(arch.getvalue().decode("utf-8", "ignore")), sep=None, engine="python", header=None).apply(pd.to_numeric, errors="coerce").dropna()
-                w = V.semilla_registro(o.iloc[:, 0], o.iloc[:, 1])
-                st.success(f"Se usa tu onda ({len(w)} ms). La forma sale del registro y la amplitud, de K y n.")
-            except Exception as x:  # noqa: BLE001
-                st.error(f"No se pudo leer la onda: {x}. Sigo con la sintética.")
+        w3 = w
+        if fu == of[1]:
+            arch = st.file_uploader("CSV: tiempo en ms y una a tres columnas de velocidad en mm/s (transversal, longitudinal, vertical)", type=["csv", "txt"], key="vs_onda")
+            if arch is not None:
+                try:
+                    w3 = V.leer_registro(_tabla_csv(arch))
+                    if w3.shape[1] > 5000:
+                        raise ValueError("la onda dura más de 5 s: recórtala o revisa que el tiempo esté en ms")
+                    w3 = w3 / np.sqrt((w3 ** 2).sum(0)).max()
+                    st.success(f"Se usa tu onda: {w3.shape[1]} ms y {len(w3)} componente(s). La forma sale del registro y la amplitud, de K y n.")
+                except Exception as x:  # noqa: BLE001
+                    st.error(f"No se pudo leer la onda: {x}. Sigo con la sintética.")
+                    w3 = w
+            else:
+                st.caption("Mientras no subas un registro se usa la sintética.")
+        elif fu == of[2]:
+            _extraer_onda(p, n1, cs)
+            ext = ss.get("_onda_ext")
+            if ext and ext.firma == _firma_diseno():
+                w3 = ext.w
+            elif ext:
+                st.warning("El diseño cambió después de extraer la onda. Se usa la sintética hasta que la extraigas otra vez.")
+        W = np.atleast_2d(w3)
+        w = W[int(np.abs(W).max(1).argmax())]                     # componente que manda, para el espectro y los retardos
         z = V.simular(R1, p.xy, K1, n1, w, cs, dis)
         c = st.columns(4)
         for a, (l, v) in zip(c, (("Pico nominal", f"{fx(z.pico)} mm/s"), ("Pico, percentil 90", f"{fx(z.p90)} mm/s"), ("Un solo taladro", f"{fx(z.uno)} mm/s"), ("Frecuencia dominante", f"{fx(z.fdom, 0)} Hz"))):
             a.metric(l, v)
         st.plotly_chart(G.ondas(z, p.lim), width="stretch", key="vs_ond")
         st.plotly_chart(G.espectro(z), width="stretch", key="vs_esp")
+        if len(W) > 1:
+            u = [V.onda(*(lambda A, t, v: (A, t + v))(*V._llegadas(R1, p.xy, K1, n1, cs)), q) for q in W]
+            st.caption(f"Con las {len(W)} componentes, el pico del vector suma (PVS) es {fx(float(np.sqrt(sum(q ** 2 for q in u)).max()))} mm/s. Los gráficos muestran la componente que manda.")
         if R1.pc and R.sq.mp >= .3 * Q:
             st.warning("El precorte sale con muchos taladros a la vez y puede dominar el pico. Divídelo en grupos («Taladros de precorte por retardo», en Diseño) o quítalo de esta comparación para buscar retardos de producción.")
+        st.subheader("Mapa de vibración", anchor=False)
+        la = st.slider("Distancia a cada lado (m)", 50, 1500, int(min(1500, max(100, round(p.D * 1.3, -1)))), 10, key="vs_lado")
+        fm = repr((K1, n1, cs, la, fu, fq, _firma_diseno(), len(R1.todos), hashlib.md5(np.round(W, 4).tobytes()).hexdigest()))
+        if st.button("Calcular el mapa", key="vs_bmapa"):
+            with st.spinner("Sumando ondas en 1 681 puntos…"):
+                ss["_vs_mapa"] = (fm, V.mapa_ppv(R1, K1, n1, W, la, cs))
+        q = ss.get("_vs_mapa")
+        if q and q[0] == fm:
+            st.plotly_chart(G.mapa_planta(*q[1], R1, pts), width="stretch", key="vs_planta")
+            st.caption("Pico de la suma de ondas en cada punto, no la fórmula con la carga por retardo: por eso muestra hacia dónde se refuerza la vibración. No incluye relieve ni cambios de terreno.")
         st.subheader("Buscar retardos con menos vibración", anchor=False)
         st.caption("Compara combinaciones contra el diseño actual en este punto. La zona punteada es la del manual (7 a 11 ms por metro de burden, y entre filas 2 a 3 veces): fuera de ella puede empeorar la fragmentación.")
         if S["sal"] == "fila":
@@ -189,7 +290,7 @@ with t4:
     c = st.columns(3)
     D = c[0].number_input("Distancia (m)", 10., 10000., float(S["dist"]), 10.)
     Qa = c[1].number_input("Carga por retardo (kg)", .1, 1e6, float(max(Q, .1)), 10.)
-    lim = c[2].number_input("Límite (dB)", 90., 160., 133., 1., help="OSMRE: 134 dB (0,1 Hz), 133 dB (2 Hz) o 129 dB (6 Hz), según el equipo de medición.")
+    lim = c[2].number_input("Límite (dB)", 90., 160., 133., 1., help="OSMRE: 134 dB (0.1 Hz), 133 dB (2 Hz) o 129 dB (6 Hz), según el equipo de medición.")
     c = st.columns(2)
     Ka = c[0].number_input("Ka (kPa)", 1., 600., 20., 1., help="AS 2187.2: de 10 a 100 con carga confinada en taladro; 516 sin confinar.")
     a = c[1].number_input("Exponente a", .8, 2., 1.45, .01)

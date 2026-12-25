@@ -156,3 +156,99 @@ def radios_dano(R):
     """Radio (m) hasta el que un taladro de producción supera cada umbral de Bauer y Calder, con Holmberg–Persson."""
     p, pc = R.p, R.p.st * R.p.vp / R.p.E
     return [(u, M.radio_dano(p, R.t, u / pc)) for u, _ in DANO_TALUD[:-1]] if R.t.segs else []
+
+
+# ---------------------------------------------------------------- onda elemental a partir de una voladura completa
+def leer_registro(tb):
+    """Tabla con tiempo (ms) y una o más componentes (mm/s) → (paso de 1 ms, matriz componente × tiempo), sin desplazamiento de cero."""
+    d = np.asarray(tb, float)
+    d = d[np.isfinite(d[:, :2]).all(1)]
+    if len(d) < 16 or np.any(np.diff(d[:, 0]) <= 0):
+        raise ValueError("el registro necesita al menos 16 filas con el tiempo creciente")
+    t = np.arange(d[0, 0], d[-1, 0], DT)
+    if len(t) > 30000:
+        raise ValueError("el registro dura más de 30 s; revisa que el tiempo esté en ms")
+    v = np.array([np.interp(t, d[:, 0], np.nan_to_num(d[:, c])) for c in range(1, min(d.shape[1], 4))])
+    return v - np.median(v, 1, keepdims=True)
+
+
+def _peine(A, t, m):
+    x = t - t.min()
+    i = np.floor(x / DT).astype(int)
+    g = x / DT - i
+    return np.bincount(i, A * (1 - g), m)[:m] + np.bincount(i + 1, A * g, m)[:m]
+
+
+def extraer(R, est, n, cs=2500., dur=400., reg=.002):
+    """Onda de un solo taladro a partir de voladuras completas, por mínimos cuadrados: la onda de `dur` ms que, sumada con los tiempos,
+    cargas y distancias del diseño, mejor reproduce los registros (ecuaciones de Toeplitz con una regularización `reg`).
+
+    est: [N(v=matriz componente × tiempo, xy=posición)]. Las llegadas llevan amplitud (D/√Q)^−n, así que la amplitud de la onda es la K de un
+    solo taladro. Busca sola el desfase de cada equipo. Devuelve también la comprobación: la onda sumada otra vez contra cada registro."""
+    from scipy.linalg import solve_toeplitz
+    k, nc = int(dur / DT), min(e.v.shape[0] for e in est)
+    X = []
+    for e in est:
+        A, t, v = _llegadas(R, e.xy, 1., n, cs)
+        t = t + v
+        m = int(t.max() - t.min()) + 3
+        L = m + e.v.shape[1] + 2 * k
+        N2 = 1 << (L - 1).bit_length()
+        c = np.fft.rfft(_peine(A, t, m), N2)
+        V = np.fft.rfft(e.v[:nc], N2, 1)
+        ac = np.fft.irfft(np.abs(c) ** 2, N2)[:k]
+        X.append(N(c=c, N2=N2, ac=ac, x=np.fft.irfft(V * c.conj(), N2, 1), nt=e.v.shape[1], m=m))
+
+    def corte(q, lag):
+        return np.take(q.x, np.arange(lag, lag + k), axis=1, mode="wrap")
+
+    def resolver(q, lag):
+        ac = q.ac.copy()
+        ac[0] *= 1 + reg
+        b = corte(q, lag)
+        s = solve_toeplitz(ac, b.T).T
+        return s, float((s * b).sum())
+    for q in X:                                                  # desfase propio: el que explica más energía del registro
+        lags = range(-k // 2, max(1, q.nt), 8)
+        l0 = max(lags, key=lambda i: resolver(q, i)[1])
+        q.lag = max(range(l0 - 8, l0 + 9, 2), key=lambda i: resolver(q, i)[1])
+    ref = resolver(X[0], X[0].lag)[0]
+    for q in X[1:]:                                              # la misma onda en todos: se corrige la diferencia de inicio
+        s = resolver(q, q.lag)[0]
+        x = sum(np.correlate(a, b, "full") for a, b in zip(s, ref))
+        d = int(np.argmax(x)) - (k - 1)
+        q.lag = max(range(q.lag + d - 6, q.lag + d + 7), key=lambda i: float((corte(q, i) * ref).sum()))
+    ac, B = sum(q.ac for q in X), sum(corte(q, q.lag) for q in X)
+    ac = ac.copy()
+    ac[0] *= 1 + reg
+    s = solve_toeplitz(ac, B.T).T
+    pvs = np.sqrt((s ** 2).sum(0))
+    o = N(w=s / pvs.max(), K=float(pvs.max()), comp=[])
+    for e, q in zip(est, X):
+        y = np.fft.irfft(np.fft.rfft(s, q.N2, 1) * q.c, q.N2, 1)
+        y = np.take(y, np.arange(-q.lag, -q.lag + q.nt), axis=1, mode="wrap")
+        v = e.v[:nc]
+        o.comp.append(N(v=v, y=y, r=float((v * y).sum() / math.sqrt((v ** 2).sum() * (y ** 2).sum())), pv=float(np.sqrt((v ** 2).sum(0)).max()), py=float(np.sqrt((y ** 2).sum(0)).max())))
+    return o
+
+
+def mapa_ppv(R, K, n, w, lado, cs=2500., m=41):
+    """Pico de la suma de ondas en una cuadrícula en planta. w: onda (o componentes × tiempo) con pico 1."""
+    W = np.atleast_2d(w)
+    P, _, _ = planta(R)
+    c = P.mean(0)
+    x, y = np.linspace(c[0] - lado, c[0] + lado, m), np.linspace(c[1] - lado, c[1] + lado, m)
+    Z = np.full((m, m), np.nan)
+    for i, b in enumerate(y):
+        for j, a in enumerate(x):
+            q = np.array([a, b])
+            if np.hypot(*(P - q).T).min() < 5:
+                continue
+            A, t, v = _llegadas(R, q, K, n, cs)
+            Z[i, j] = np.sqrt(sum(onda(A, t + v, s) ** 2 for s in W)).max()
+    return x, y, Z
+
+
+def deformacion_muro(v, altura, f, amp=1.2):
+    """Deformación de corte global de un edificio (microdeformaciones): desplazamiento del último piso, PPV·amp/(2πf), entre la altura (Dowding y otros, 2015). v en mm/s."""
+    return v * amp / (2 * math.pi * f) / (altura * 1000) * 1e6

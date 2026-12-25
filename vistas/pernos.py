@@ -7,7 +7,7 @@ from comun.macizo import datos, definido
 from nucleo import evidencia as ev
 from calculos.dibujo import Sostenimiento
 from vistas import dibujo
-from vistas.comun import metric_row, num
+from vistas.dibujo import metric_row, num
 
 
 def render():
@@ -29,6 +29,9 @@ def render():
         fc = col2.number_input("f'c de la lechada (kg/cm²)", 100.0, 500.0, 285.0, 5.0)
         lp_cm = (lp_total - 0.10) * 100  # 10 cm para platina y tuerca
 
+        if dt <= dp + 3:
+            st.error(f"El taladro de {dt:.0f} mm no deja espacio para la lechada alrededor del perno de {dp} mm. Usa {d_rec:.0f} mm.")
+            dt = float(dp + 4)
         r = p.perno_helicoidal(dp, fy, lp_cm, dt, fc)
         metric_row([("Área (cm²)", f"{r.area:.2f}"), ("Capacidad T1 (t)", f"{r.capacidad_kg / 1000:.2f}"),
                     ("Long. desarrollo (cm)", f"{r.long_desarrollo:.0f}")])
@@ -138,8 +141,8 @@ def render():
             st.warning("Espaciamiento muy cerrado: conviene un perno de mayor capacidad u otro sostenimiento.")
         with st.expander("Ver la malla dibujada", expanded=True):
             cc = st.columns(3)
-            b_d = cc[0].number_input("Ancho de la labor (m)", 1.0, 20.0, float(ancho_s), 0.1, key="bd_p")
-            h_d = cc[1].number_input("Alto de la labor (m)", 1.0, 20.0, max(float(ancho_s), 3.0), 0.1, key="hd_p")
+            b_d = cc[0].number_input("Ancho de la labor (m)", 1.0, 40.0, float(ancho_s), 0.1, key="bd_p")
+            h_d = cc[1].number_input("Alto de la labor (m)", 1.0, 40.0, max(float(ancho_s), 3.0), 0.1, key="hd_p")
             lp_d = cc[2].number_input("Longitud del perno (m)", 0.5, 12.0, max(2.1, float(ss.long_min_perno) + 0.1), 0.1, key="lp_p")
             if h_d < b_d / 2:
                 st.warning("Para dibujar, la altura debe ser al menos la mitad del ancho.")

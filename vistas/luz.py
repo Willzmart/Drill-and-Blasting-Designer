@@ -4,7 +4,7 @@ import streamlit as st
 
 from comun.macizo import datos, definido
 from nucleo import evidencia as ev
-from vistas.comun import metric_row
+from vistas.dibujo import metric_row
 
 
 def render():

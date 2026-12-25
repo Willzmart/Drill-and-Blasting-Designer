@@ -149,6 +149,9 @@ with st.sidebar.expander("Iniciación", expanded=False):
     _face = labor != "Producción" or ss.get("prod_method") == VEIN_METHOD
     system = st.selectbox("Sistema de iniciación", sq.SYSTEMS, index=2 if _face else 4)
     primer = st.radio("Posición del cebo", ["Fondo", "Boca"], horizontal=True)
+    if labor == "Producción":
+        st.caption("En anillos largos, prueba dos cebos iguales y simultáneos a 1/3 y 2/3 de la carga, algo más arriba en abanicos. En Malmberget la rotura de la ceja bajó de 3.0 a 2.1 m, "
+                   "con burden de 3.5 m (Zhang, 2014). Evita un cebo junto a la boca. La vibración cercana puede pasar del doble: mídela si hay estructuras próximas. La app no simula este efecto.")
 with st.sidebar.expander("Costos unitarios", expanded=False):
     cost = dict(drill=st.number_input("Perforación (US$/m)", 0.0, 100.0, 2.5, 0.1),
                 exp=st.number_input("Explosivo (US$/kg)", 0.0, 50.0, 4.0, 0.1),
@@ -850,6 +853,8 @@ if ss.seq_sig != sig:
 # ENCABEZADO
 # =============================================================================
 st.title(f"Diseño de voladura — {labor}")
+st.html("<style>.vys-movil{display:none}@media(max-width:768px){.vys-movil{display:block;padding:.6rem .8rem;border-radius:.5rem;background:rgba(0,116,107,.12)}}</style>"
+        "<div class='vys-movil'>Los datos de entrada están en el botón <b>»</b>, arriba a la izquierda.</div>")
 st.caption(f"{res.metodo}")
 S = res.summary
 m = st.columns(6)
@@ -899,6 +904,8 @@ if labor == "Avance":
                     kg=float(S["Explosivo total (kg)"]), taladros=len(H), fc=float(S["Factor de carga (kg/m³)"]),
                     metodo=res.metodo) | frente_ui.calcular_dano(res, rock, {e.label(): e.energy for e in used_exps},
                                                                  main_exp.energy)
+ss["_fem"] = dict(holes=H, relief=res.relief, contorno=res.view2d["outline"], fuentes=res.sources, sig=sig, boca=primer == "Boca", metodo=res.metodo, simult=res.simultaneous, rmr=rock.RMR,
+                  exps={e.label(): (e.rho * 1000, e.vod) for e in [main_exp, *used_exps]}) if labor == "Avance" else None
 for w in dict.fromkeys(res.warnings):
     st.warning(w)
 
@@ -959,6 +966,8 @@ with tabs[1]:
     fp = res.frag
     if fp is None:
         st.info("Este diseño no tiene parámetros de fragmentación.")
+    elif fp["Lc"] <= 0.05:
+        st.warning("El taco ocupa todo el taladro: no queda carga con la que calcular la fragmentación. Reduce el diámetro o el taco, o alarga el taladro.")
     else:
         verify = fp["modo"] == "verificar"
         st.markdown(f"Se analiza la zona de **{fp['zona']}**. " + (
@@ -1014,7 +1023,7 @@ with tabs[1]:
             p100 = fr.size_model(cur, 99)
             c = st.columns(6)
             c[0].metric("B actual", f"{fp['B']:.2f} m")
-            c[1].metric("K", f"{cur['K']:.2f} kg/m³")
+            c[1].metric("K (kg/m³)", f"{cur['K']:.2f}")
             c[2].metric("X50", f"{cur['X50']:.1f} cm")
             c[3].metric("n", f"{cur['n']:.2f}")
             c[4].metric("P80", f"{cur['P80']:.1f} cm", f"{cur['P80'] - P80_t:+.1f}", delta_color="inverse")
@@ -1035,6 +1044,10 @@ with tabs[1]:
                 st.latex(r"P_{80}=X_{50}\left(\tfrac{\ln 5}{\ln 2}\right)^{1/n}")
             if res.p.get("fan_note"):
                 st.caption(res.p["fan_note"])
+            if labor == "Producción" and ss.get("prod_method") in (PROD_METHODS[0], PROD_METHODS[1], PROD_METHODS[2], PROD_METHODS[4]):
+                with st.expander("Comprobar con elementos finitos", expanded=False):
+                    from vistas import simulacion
+                    simulacion.tajeo(fp, dict(E=rock.E, nu=rock.nu, rho=rock.rho, ucs=rock.UCS, st=rock.st), main_exp.vod, rock.RQD, lambda z: fr.passing_model(cur, z) / 100)
             opt_r, curve = fr.optimize_burden_kuzram(k, P80_t, B_min, B_lim)
             g1, g2 = st.columns(2)
             f1 = go.Figure()
@@ -1210,7 +1223,7 @@ with tabs[4]:
         unit = {"Concentración de explosivo (kg/t)": "kg/t", "Concentración de energía (MJ/t)": "MJ/t",
                 "Factor de carga 3D (kg/m³)": "kg/m³"}[field]
         base = {"kg/t": pf_kgt, "MJ/t": pf_kgt * main_exp.energy, "kg/m³": pf_kgt * rock.rho}[unit]
-        tv = st.number_input(f"Umbral a resaltar ({unit})", 0.001, 1000.0, float(round(base, 3)), float(round(base / 20, 4) or 0.01),
+        tv = st.number_input(f"Umbral a resaltar ({unit})", 0.001, 1000.0, max(float(round(base, 3)), 0.001), float(round(base / 20, 4) or 0.01),
                              help="Por defecto, el factor de carga del diseño. Onederra y Chitombo: rotura en el pie de "
                                   "los anillos con 0.25–0.35 kg/t.")
         thr = [(tv, "Umbral", "#1f3b73")]

@@ -45,9 +45,9 @@ class ResultadoEstallido:
     ppv: float      # m/s
     ek: float       # kJ (componente cinética)
     eg: float       # kJ (componente gravitatoria)
-    ekt: float      # kJ
+    ekt: float      # kJ/m²
     intensidad: str
-    demanda: float  # kJ (FS · Ekt)
+    demanda: float  # kJ/m² (FS · Ekt)
 
 
 # q según la ubicación del bloque (Gráfico N°57)
@@ -55,13 +55,14 @@ Q_UBICACION = {"Techo (corona)": 1.0, "Hastial": 0.0, "Piso": -1.0}
 
 
 def estallido(ml: float, r: float, masa_kg: float, di: float, q: float,
-              ci: float = 0.4, phi: float = 0.53, fs: float = 2.0) -> ResultadoEstallido:
-    """Ec. (57)-(61)."""
+              ci: float = 0.4, phi: float = 0.53, fs: float = 2.0, area: float = 1.0) -> ResultadoEstallido:
+    """Ec. (57)-(61). area (m²): superficie que cubre la masa; la energía se compara por metro cuadrado, como la capacidad.
+    En el piso la gravedad frena el bloque: si la energía cinética no alcanza para levantarlo di, la demanda es cero."""
     r0 = phi * 10 ** (0.333 * (ml + 1.5))
     ppv = ci * math.sqrt(10 ** (ml + 1.5)) / (r + r0)
     ek = 0.5 * masa_kg * ppv ** 2 / 1000
     eg = q * masa_kg * G * di / 1000
-    ekt = ek + eg
+    ekt = max(ek + eg, 0.0) / area
     return ResultadoEstallido(r0, ppv, ek, eg, ekt, intensidad_dano(ekt), fs * ekt)
 
 

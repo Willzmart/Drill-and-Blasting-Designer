@@ -94,7 +94,7 @@ with t2:
         campo(c[0], "ucs", "σci (MPa)")
         campo(c[1], "gsi", "GSI", placeholder="Usa 50")
         mi = c[2].number_input("mi de la roca intacta", 1., 40., 15., 1., help="Orientativo: lutita 6, caliza 10, andesita 25, granito 32.")
-        Dd = c[3].number_input("Factor de daño D", 0., 1., .7 if esc == "Banco" else 1., .05, help="Hoek 2002 sugiere 0,7 con buena voladura controlada y 1,0 con voladura de producción.")
+        Dd = c[3].number_input("Factor de daño D", 0., 1., .7 if esc == "Banco" else 1., .05, help="Hoek 2002 sugiere 0.7 con buena voladura controlada y 1.0 con voladura de producción.")
         gsi = S["gsi"] or 50
         hb_ = T.hoek_brown(S["ucs"], gsi, mi, Dd, g, H)
         co, ph = hb_.c, hb_.phi
@@ -249,7 +249,7 @@ with t4:
     vp, va = bl / (4 * (pl + es) / 100 * es / 100) / 1000, .75 * .33 * math.sqrt(fc)
     st.write(f"Entre anclajes puede soltarse una pirámide de roca de unos **{fx(bl, 0)} kN**. El punzonamiento en la placa es {fx(vp, 2)} MPa y el admisible {fx(va, 2)} MPa: "
              + ("el shotcrete lo resiste." if vp <= va else "el espesor no basta; sube el espesor o cierra la malla.") + " Para malla metálica, elige una con capacidad certificada mayor que esa carga.")
-    st.caption("Pirámide de base igual a la malla y altura igual a la mitad de su lado: es una hipótesis mía para dar un orden de magnitud. El corte usa 0,33·√f'c con factor 0,75, como en ACI 318. Deja drenes a través del shotcrete.")
+    st.caption("Pirámide de base igual a la malla y altura igual a la mitad de su lado: es una hipótesis mía para dar un orden de magnitud. El corte usa 0.33·√f'c con factor 0.75, como en ACI 318. Deja drenes a través del shotcrete.")
 
 # ================================================================ BERMAS
 with t5:
@@ -263,7 +263,7 @@ with t5:
         b = c[2].number_input("Ancho de berma (m)", .5, 60., float(round(T.berma(h), 1)), .5)
         n = int(c[3].number_input("Número de bancos", 2, 30, 4))
     w = T.berma(h)
-    (st.success if b >= w - 1e-9 else st.error)(f"Berma de {fx(b)} m; el criterio pide al menos **{fx(w)} m** (0,2·H + 4,5).")
+    (st.success if b >= w - 1e-9 else st.error)(f"Berma de {fx(b)} m; el criterio pide al menos **{fx(w)} m** (0.2·H + 4.5).")
     c = st.columns(2)
     c[0].metric("Ángulo interrampa, de pie a pie", f"{fx(T.angulo_interrampa(h, ca_, b))}°")
     c[1].metric(f"De pie a cresta, {n} bancos", f"{fx(T.angulo_interrampa(h, ca_, b, n))}°")

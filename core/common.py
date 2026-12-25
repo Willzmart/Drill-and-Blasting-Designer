@@ -133,7 +133,7 @@ class Rock:
         return 1.96 - 0.27 * math.log(max(self.RQD * self.JSF, 1e-3))
 
     @property
-    def Std(self):  # tracción dinámica [C] (MPa)
+    def Std(self):  # tracción dinámica [C] (kg/cm²: 10.197 convierte los MPa)
         return 4.5 * 10.197 * 0.08 * self.UCS
 
     @property
@@ -175,6 +175,10 @@ class Explosive:
         if self.granel or self.cart not in CARTRIDGES:
             return None
         return CARTRIDGES[self.cart][0] * 1000
+
+    def De_eq(self, D_mm):
+        """Diámetro (mm) del taladro lleno que llevaría la misma carga por metro. Con cartuchos es menor que el del taladro."""
+        return min(D_mm, 1000 * math.sqrt(4 * self.q_lineal(D_mm / 1000) / (math.pi * self.rho * 1000)))
 
     @property
     def PD_cook(self):

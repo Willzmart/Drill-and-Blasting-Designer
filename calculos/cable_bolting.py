@@ -41,7 +41,7 @@ def block_muerto(e: float, altura: float, gamma: float, fluencia: float, rotura:
     w = e ** 2 * altura * gamma
     req = w / fluencia
     n = cables or max(math.ceil(req * fs_min), 1)
-    return ResultadoBlock(w, req, n, n * fluencia / w, n * rotura / w)
+    return ResultadoBlock(w, req, n, n * fluencia / w if w > 0 else math.inf, n * rotura / w if w > 0 else math.inf)
 
 
 @dataclass
