@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from comun import estructuras, macizo
+from comun import estructuras, macizo, memoria, sup as sup_
 from superficie import diseno as D
 
 ESQUEMA = "voladura-integral/v1"
@@ -46,6 +46,19 @@ def guardar():
     return json.dumps(o, ensure_ascii=False, indent=1)
 
 
+def _cajas_anteriores(m, propio):
+    """Hasta la versión 21 las cajas y el JSF se escribían en la barra lateral de la malla subterránea."""
+    o = {}
+    if m.get("rock_mode", "").startswith("Por dominios"):
+        o = dict(cajas=1, donde={"Caja techo": 1, "Caja piso": 2}.get(m.get("rock_where"), 0))
+        for v, n in (("hw_", "ct_"), ("fw_", "cp_")):
+            o |= {n + b: m[v + a] for a, b in dict(rmr="rmr", gsi="gsi", rqd="rqd", ucs="ucs", rho="gamma", q="q", e="e", st="st", vp="vp").items() if m.get(v + a) is not None}
+    r = propio.get("rmr", 50)
+    auto = 1.0 if r > 60 else 0.9 if r > 40 else 0.8 if r > 20 else 0.7
+    j = m.get(memoria.clave_de("malla", "number_input", ["JSF", 0.5, 1.0, auto, 0.05]))
+    return o | (dict(jsf=j) if j and j != auto else {})
+
+
 def abrir(texto):
     """Repone el proyecto. Primero revisa todo el archivo y recién entonces cambia la sesión."""
     o = json.loads(texto)
@@ -69,15 +82,27 @@ def abrir(texto):
     fal = estructuras.limpiar(o.get("fallas") or [])
     mem = {str(p): {k: v for k, v in m.items() if not k.startswith("_")} for p, m in (o.get("paginas") or {}).items()
            if isinstance(m, dict)}
+    from core.produccion import LARGOS, METODOS_UI, PROD_METHODS
+    if mem.get("malla", {}).get("prod_method") in PROD_METHODS and mem["malla"]["prod_method"] not in METODOS_UI:      # los tres métodos que se unieron en la versión 24
+        mem["malla"]["prod_method"] = LARGOS
+        largos = True
+    else:
+        largos = False
     for k in list(ss):                                        # empezar limpio: nada del proyecto anterior
         if not k.startswith("_") and k not in ("abrir_v",):
             del ss[k]
     ss["_mem"], ss["_tablas"] = mem, tab
+    if largos:
+        ss["_largos_unidos"] = True
     for k, v in (o.get("sueltos") or {}).items():
         if k in SUELTOS and v is not None:
             ss[k] = tuple(v) if k == "mathews_corona" else v
     ss.pop("macizo", None)
     macizo.poner(**{k: v for k, v in (o.get("macizo") or {}).items() if isinstance(v, (int, float))})
+    if "cajas" not in (o.get("macizo") or {}):
+        macizo.poner(**_cajas_anteriores(mem.get("malla", {}), macizo.datos()))
+        if sup is not None and sup_.adoptar(sup):
+            ss["_roca_aparte"] = True
     ss.macizo_propio = bool(o.get("macizo_propio"))
     ss.fallas = fal
     ss.overrides = {k: tuple(v) for k, v in (o.get("overrides") or {}).items() if isinstance(v, list)}

@@ -3,7 +3,7 @@ import math
 import pandas as pd
 import streamlit as st
 
-from comun.macizo import o_ejemplo
+from comun.macizo import fijo, o_ejemplo
 from calculos import arcos_noruegos as an
 from calculos import cimbras as ci
 from calculos.dibujo import Sostenimiento
@@ -23,8 +23,8 @@ def render():
     h = cc[2].number_input("Hastial h' (m)", 0.1, 10.0, 1.5, 0.1)
     a = cc[3].number_input("Espaciamiento a (m)", 0.3, 3.0, 1.0, 0.1)
     cc = st.columns(3)
-    g = cc[0].number_input("γ (t/m³)", 1.5, 5.0, o_ejemplo("gamma", 2.5), 0.05)
-    rmr = cc[1].number_input("RMR", 0, 100, o_ejemplo("rmr", 30))
+    g = cc[0].number_input("γ (t/m³)", 1.5, 5.0, o_ejemplo("gamma", 2.5), 0.05, disabled=fijo())
+    rmr = cc[1].number_input("RMR", 0, 100, o_ejemplo("rmr", 30), disabled=fijo())
     alfa = cc[2].number_input("α (Cuadro 14)", 0.1, 3.0, float(ci.alfa_cuadro14(rmr)), 0.05)
     qt = alfa * la * g * a
     b = ci.biron(qt, r, h, 1400)

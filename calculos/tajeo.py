@@ -505,10 +505,11 @@ def _nudo(i, m, o):
 
 def _tajeo(t, ls, J, m, o):
     G, fam = [], [j for j in J if j.D is None]
-    qp = m["rqd"] / m["jn"] * m["jr"] / m["ja"]
     sv = cg.tension_vertical(m["gamma"], m["prof"])
     sup = {}
     for c in t.caras:
+        r = m | (m.get("por_cara") or {}).get(c.nombre, {})             # cada caja con su propia roca
+        qp = r["rqd"] / m["jn"] * m["jr"] / m["ja"]
         W = cunas(c, J, m["gamma"], o.fs)
         n = "Laterales" if c.rol == "lateral" else c.nombre
         if n in sup:
@@ -518,14 +519,14 @@ def _tajeo(t, ls, J, m, o):
         mot = ""
         a, b = c.dims
         rh = a * b / (2 * (a + b))
-        g = N(elem="Tajeo", sup=n, base=n, zona=False, tramos=None, l=None, cara=c, rmr=m["rmr"], q=m["q"], cunas=W, smax=9., lmin=1.8, sh=0, malla=False, cimbra=False,
+        g = N(elem="Tajeo", sup=n, base=n, zona=False, tramos=None, l=None, cara=c, rmr=r["rmr"], q=r["q"], cunas=W, smax=9., lmin=1.8, sh=0, malla=False, cimbra=False,
               area=c.area, cable=None, pide=True, rh=rh, notas=[], losa=None)
         # Mathews con N' de Potvin
         dip = 0. if n == "Corona" else t.buz if n in ("Caja techo", "Hastial derecho") else 90.
         A = {"Corona": o.s_corona}.get(n, sv)
         from calculos import mathews as mt
         B = min([ev.factor_b_potvin(math.degrees(math.acos(min(abs(float(j.v @ c.w)), 1)))) for j in fam], default=1.)
-        g.A, g.B, g.C = mt.factor_a(m["ucs"], A), B, ev.factor_c_potvin(dip)
+        g.A, g.B, g.C = mt.factor_a(r["ucs"], A), B, ev.factor_c_potvin(dip)
         g.N = qp * g.A * g.B * g.C
         g.dil, g.rhmax = ev.dilucion(g.N, rh), ev.rh_para(g.N, o.dilucion)
         # losa entre la caja y una falla casi paralela
@@ -539,9 +540,9 @@ def _tajeo(t, ls, J, m, o):
                 if len(x) and (g.losa is None or x.mean() < g.losa[1]):
                     g.losa = (j.n, float(x.mean()), float(x.max()))
         if n == "Corona":
-            p, h, mot = _carga(m["rmr"], m["q"], t.w, m)
+            p, h, mot = _carga(r["rmr"], r["q"], t.w, m)
         elif n in ("Caja techo",) and t.ingreso:
-            h = (100 - m["rmr"]) / 100 * b if c.dims[0] == t.L else (100 - m["rmr"]) / 100 * min(a, b)
+            h = (100 - r["rmr"]) / 100 * b if c.dims[0] == t.L else (100 - r["rmr"]) / 100 * min(a, b)
             p, mot = m["gamma"] * h * math.cos(math.radians(t.buz)), "roca suelta de la caja techo"
         if g.losa:
             ps = m["gamma"] * g.losa[1] * max(float(c.w[2]), .15)
@@ -549,7 +550,7 @@ def _tajeo(t, ls, J, m, o):
                 p, h, mot = max(p, ps), max(h, g.losa[2]), f"losa hasta la falla {g.losa[0]}"
         g.p, g.h, g.motivo = p, h, mot
         if t.ingreso:
-            g.sh, g.malla, _ = superficie(m["rmr"])
+            g.sh, g.malla, _ = superficie(r["rmr"])
             g.malla = g.malla or any(0 < k.area < 1.5 and k.fs < o.fs for k in W)
             g.pide = n != "Laterales" or any(k.fs < o.fs for k in W)
         else:

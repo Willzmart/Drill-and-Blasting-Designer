@@ -4,6 +4,7 @@ import math
 import pandas as pd
 import streamlit as st
 
+from comun import sup
 from superficie import diseno as D
 from superficie import graficos as G
 from superficie import graficos3d as G3
@@ -11,10 +12,7 @@ from superficie import motor as M
 from superficie.diseno import fm, fx, gr, pl
 
 ss = st.session_state
-if "S" not in ss:
-    ss.S = D.nuevo()
-for _k, _v in dict(v=0, na=0, msg="").items():
-    ss.setdefault(_k, _v)
+sup.sincronizar()                                                 # la roca viene de «Macizo rocoso»
 S = ss.S                                                          # entradas: única fuente de verdad; los widgets solo la reflejan
 
 EXPL = {k: e.n for k, e in M.EXP.items()}
@@ -29,7 +27,7 @@ OPC = dict(
     nor={"us": "USBM RI 8507, vivienda", "d1": "DIN 4150-3, industrial", "d2": "DIN 4150-3, vivienda", "d3": "DIN 4150-3, sensible"},
     oR={0: "Granito", 1: "Mármol", 2: "Caliza marmórea"}, qe={0: "Descubierto", 1: "Semienterrado", 2: "Enterrado"},
     qf={0: "Gelatinoso", 1: "Menos potente"})
-VACIO = dict(cara="Como el taladro", b1="Igual a B", gp="Todos", angPre="Igual al talud", lpre="Hasta el pie", rmr="Opcional", gsi="Opcional", vpen="Sin medir")
+VACIO = dict(cara="Como el taladro", b1="Igual a B", gp="Todos", angPre="Igual al talud", lpre="Hasta el pie", vpen="Sin medir")
 ENTERO = {"nf", "nt", "gp"}
 ANCHO = 156                                                       # dos campos por línea en un celular
 
@@ -127,18 +125,11 @@ def _abrir():
     if f is None:
         return
     try:
-        reemplazar(D.abrir(f.getvalue().decode("utf-8-sig")), "Diseño abierto.")
+        T = D.abrir(f.getvalue().decode("utf-8-sig"))
+        otra = sup.adoptar(T)
+        reemplazar(T, "Diseño abierto." + (" Su roca quedó guardada en Macizo rocoso como roca propia de superficie." if otra else ""))
     except (ValueError, KeyError, TypeError, AttributeError) as e:
         ss.msg = f"No se pudo abrir: {e}" if "PyV" in str(e) else "No se pudo abrir: el archivo no es un diseño válido."
-
-
-def _importar():
-    try:
-        ok = D.importar_macizo(S, ss.imp or "")
-        ss.v += 1
-        ss.msg = f"Datos cargados: {', '.join(ok)}." if ok else "No encontré campos conocidos (ucs, densidad, vp, E, σt, rmr, gsi)."
-    except (ValueError, KeyError, TypeError, AttributeError):
-        ss.msg = "Ese texto no es un JSON válido. Copia el archivo completo."
 
 
 with st.sidebar:
@@ -177,7 +168,7 @@ if R.aux:
     a = D.auxiliares(S)
     kpis(a.kpi)
     if S["mod"] == "orna":
-        fila(("oR", "Roca"), ("oA", "Ancho del corte (m)"), ("oH", "Alto del corte (m)"), ("oRT", "Tracción de la roca (MPa)"), ("oD", "Diámetro del taladro (mm)"),
+        fila(("oR", "Roca"), ("oA", "Ancho del corte (m)"), ("oH", "Alto del corte (m)"), ("oD", "Diámetro del taladro (mm)"),
              ("od", "Ø del ánima del cordón (mm)"), ("orho", "Densidad de la carga (g/cm³)"), ("oPE", "Presión específica (MPa)"))
     else:
         fila(("qa", "Largo del bolo (m)"), ("qb", "Ancho (m)"), ("qc", "Alto (m)"), ("qe", "Condición"), ("qf", "Explosivo"))
@@ -195,11 +186,11 @@ if R.ok:
 else:
     st.error("El taco no deja espacio para la carga, o no hay filas que volar. Baja el taco o revisa altura, pasadura y diámetro en Diseño.")
 
-SEC = ["Diseño", "Macizo", "Salida", "Análisis", "Campo", "Resumen"]
+SEC = ["Diseño", "Estructuras", "Salida", "Análisis", "Campo", "Resumen"]
 sec = st.segmented_control("Sección", SEC, default="Diseño", key="sec", label_visibility="collapsed") or "Diseño"
 if ss.get("sec_prev") != sec:                                     # al volver a una sección, sus tablas parten de S
     ss.sec_prev, ss.v = sec, ss.v + 1
-if not R.ok and sec not in ("Diseño", "Macizo"):
+if not R.ok and sec not in ("Diseño", "Estructuras"):
     st.stop()
 
 
@@ -331,17 +322,9 @@ def seccion_diseno():
             else:
                 st.caption("El aire reemplaza parte de la columna, nunca la carga de fondo.")
 
-    st.subheader("Voladura y macizo", anchor=False)
+    st.subheader("Voladura y roca", anchor=False)
     campo("id", "Código de la voladura")
-    fila(("ucs", "Resistencia σci (MPa)"), ("sg", "Densidad (t/m³)"), ("vp", "Vp del macizo (m/s)"), ("E", "Módulo E (GPa)"), ("st", "Tracción σt (MPa)"), ("hd", "Dureza de Mohs"),
-         ("rmr", "RMR (informativo)"), ("gsi", "GSI (informativo)"))
-    li, k = R.li or {}, dict(rmd="Macizo, RMD", jps="Juntas, JPS", jpo="Orientación, JPO")
-    with st.container(horizontal=True, vertical_alignment="bottom"):
-        for a, b in k.items():
-            campo(a, b, disabled=li.get(a) is not None, help="Sale de las familias de Macizo." if li.get(a) is not None else None)
-    with st.expander("Traer datos de tu app geomecánica"):
-        st.text_area("Pega el JSON", key="imp", placeholder='{"ucs":110,"densidad":2.6,"rmr":62}')
-        st.button("Importar", on_click=_importar)
+    sup.roca(st, ("ucs", "gamma", "vp", "e", "st", "hd", "rmr", "gsi"))
     if R.ok:
         t, d = R.t, lambda v: fx(v, 1 if v < 20 else 0)
         st.subheader("Carga por taladro" + (", en promedio" if t.prom else " de producción"), anchor=False)
@@ -349,7 +332,7 @@ def seccion_diseno():
                ("Consumo específico", f"{fx(R.kgm3, 3)} kg/m³"), ("Factor de energía", f"{fx(t.fe, 2)} MJ/t"), ("Rendimiento de arranque", f"{fx(t.ra)} m³/m")])
 
 
-# ================================================================ MACIZO
+# ================================================================ ESTRUCTURAS
 def _ejemplo():
     D.ejemplo_estructuras(S)
     ss.v += 1
@@ -364,7 +347,7 @@ def _cerrar():
     ss.msg = D.cerrar_malla(S, R)
 
 
-def seccion_macizo():
+def seccion_estructuras():
     n = len(S["jun"])
     st.subheader("Discontinuidades y fallas", anchor=False)
     if n or S["fal"]:
@@ -398,6 +381,11 @@ def seccion_macizo():
         S["jun"], S["fal"] = J, K
         st.rerun()
 
+    st.subheader("Volabilidad (Lilly)", anchor=False)
+    li = R.li or {}
+    with st.container(horizontal=True, vertical_alignment="bottom"):
+        for a, b in dict(rmd="Tipo de macizo, RMD", jps="Separación de juntas, JPS", jpo="Orientación, JPO").items():
+            campo(a, b, disabled=li.get(a) is not None, help="Sale de las familias de arriba." if li.get(a) is not None else None)
     if R.ok:
         st.subheader("Efecto en la malla", anchor=False)
         if modo("mac", ["Vista 3D", "Planta"]) == "Vista 3D":
@@ -622,4 +610,4 @@ def seccion_resumen():
     st.caption("Herramienta de prediseño. No fija el radio de evacuación ni reemplaza el estándar de voladura de la mina, el reglamento vigente ni la aprobación del responsable autorizado.")
 
 
-dict(zip(SEC, (seccion_diseno, seccion_macizo, seccion_salida, seccion_analisis, seccion_campo, seccion_resumen)))[sec]()
+dict(zip(SEC, (seccion_diseno, seccion_estructuras, seccion_salida, seccion_analisis, seccion_campo, seccion_resumen)))[sec]()

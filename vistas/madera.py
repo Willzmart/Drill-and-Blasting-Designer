@@ -3,7 +3,7 @@ import math
 import plotly.graph_objects as go
 import streamlit as st
 
-from comun.macizo import o_ejemplo
+from comun.macizo import fijo, o_ejemplo
 from calculos import cimbras as ci
 from calculos import madera as md
 from calculos import madera_practica as mp
@@ -37,9 +37,9 @@ def render():
 
     with t2:
         cc = st.columns(3)
-        rmr = cc[0].number_input("RMR de la caja techo", 0, 100, o_ejemplo("rmr", 45))
+        rmr = cc[0].number_input("RMR de la caja techo", 0, 100, o_ejemplo("rmr", 45, 1), disabled=fijo())
         e = cc[1].number_input("Espaciamiento de puntales E (m)", 0.5, 4.0, 1.5, 0.1)
-        gamma2 = cc[2].number_input("γ (t/m³) ", 1.5, 5.0, o_ejemplo("gamma", 2.7), 0.05)
+        gamma2 = cc[2].number_input("γ (t/m³) ", 1.5, 5.0, o_ejemplo("gamma", 2.7), 0.05, disabled=fijo())
         cc = st.columns(3)
         buz = cc[0].number_input("Buzamiento de la veta (°)", 0.0, 90.0, 35.0)
         alt = cc[1].number_input("Altura de minado (cm)", 50.0, 600.0, 160.0, 10.0)
@@ -72,12 +72,12 @@ def render():
 def _alfa(cc):
     if cc[1].radio("Factor α", ["Directo", "Desde RMR (Cuadro 14)"]) == "Directo":
         return cc[2].number_input("α (factor de Biron)", 0.1, 3.0, 0.70, 0.05)
-    return ci.alfa_cuadro14(cc[2].number_input("RMR", 0, 100, o_ejemplo("rmr", 30)))
+    return ci.alfa_cuadro14(cc[2].number_input("RMR", 0, 100, o_ejemplo("rmr", 30), disabled=fijo()))
 
 
 def _datos(con_forma=True):
     cc = st.columns(3)
-    gamma = cc[0].number_input("γ (t/m³)", 1.5, 5.0, o_ejemplo("gamma", 2.7), 0.05)
+    gamma = cc[0].number_input("γ (t/m³)", 1.5, 5.0, o_ejemplo("gamma", 2.7), 0.05, disabled=fijo())
     alfa = _alfa(cc)
     cc = st.columns(2)
     a = cc[0].number_input("Espaciamiento a (m)", 0.3, 3.0, 1.0, 0.1)
@@ -167,7 +167,7 @@ def _chimeneas():
     """Cuadros square-set con las medidas estándar de MARSA."""
     st.caption("Medidas estándar de MARSA para chimeneas enmaderadas. El chute queda de 1.00 × 1.30 m de luz y el camino, de 1.20 × 1.30 m.")
     cc = st.columns(3)
-    rmr = cc[0].number_input("RMR de las cajas", 0, 100, o_ejemplo("rmr", 45), key="chm_rmr")
+    rmr = cc[0].number_input("RMR de las cajas", 0, 100, min(o_ejemplo("rmr", 45, 1), o_ejemplo("rmr", 45, 2)), key="chm_rmr", disabled=fijo())
     doble = cc[1].selectbox("Compartimientos", ["Chute", "Chute y camino"], help="MARSA pide dos compartimientos desde 20 m de longitud.") != "Chute"
     largo = cc[2].number_input("Longitud de la chimenea (m)", 1.0, 200.0, 20.0, 1.0)
     cc = st.columns(4)
@@ -242,12 +242,12 @@ def _libro():
     ly = cc[1].number_input("Altura del poste Ly (m)", 1.0, 6.0, 2.4, 0.1)
     a = cc[2].number_input("Espaciamiento a (m)", 0.3, 3.0, 1.0, 0.1)
     cc = st.columns(3)
-    gamma = cc[0].number_input("γ (t/m³)", 1.5, 5.0, o_ejemplo("gamma", 2.7), 0.05)
+    gamma = cc[0].number_input("γ (t/m³)", 1.5, 5.0, o_ejemplo("gamma", 2.7), 0.05, disabled=fijo())
     modo = cc[1].radio("Factor α", ["Directo", "Desde RMR (Cuadro 14)"])
     if modo == "Directo":
         alfa = cc[2].number_input("α (factor de Biron)", 0.1, 3.0, 0.70, 0.05)
     else:
-        rmr = cc[2].number_input("RMR", 0, 100, o_ejemplo("rmr", 30))
+        rmr = cc[2].number_input("RMR", 0, 100, o_ejemplo("rmr", 30), disabled=fijo())
         alfa = ci.alfa_cuadro14(rmr)
     cc = st.columns(3)
     ssf = cc[0].number_input("σ adm. flexión (kg/cm²)", 50.0, 600.0, 280.0)

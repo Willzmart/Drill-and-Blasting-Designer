@@ -20,6 +20,11 @@ FUENTES = dict(
     barnard="Barnard y otros (2015), Inflatable Rock Bolt Bond Strength vs. RMR, 34th ICGCM",
     reardon="Reardon y otros (2022), Friction bolt performance over the past ten years in Australian mines, AusRock",
     suorineni="Suorineni y otros (2016), A Dilution-based Stability Graph for Open Stope Design, MassMin",
+    nong="Nong y otros (2025), Using the Aegis underground drill and blast analyser to optimise drill patterns, JSAIMM 125(9)",
+    ricketts="Ricketts y otros (2021), Understanding the causes of dilution in narrow vein stopes, Underground Operators Conference",
+    ramanathan="Ramanathan, Optimizing Ore Recovery in Shallow-Dipping Orebodies (45–60°), Mining Plus",
+    perry="Perry y otros, Optimizing Stope Design in a Deeper Mining Zone at the Musselwhite Mine",
+    khodayari="Khodayari y otros (2026), Impact of blast design parameters on rock fragmentation in sub-level caving, JRMGE 18",
 )
 
 
@@ -116,6 +121,28 @@ def burden_rustan(d_mm):
     return .75 * b, b, 1.4 * b
 
 
+# ------------------------------------------------------------------ taladros largos
+# Ramanathan, tablas 3 y texto: buzamiento → (ancho de galería, burden, espaciamiento). Salen de modelos geométricos y económicos, no de mediciones.
+ECHADAS = {60: (6.4, 2.3, 3.0), 50: (7.1, 2.0, 2.5), 45: (7.5, 1.9, 2.5), 40: (7.9, None, None)}
+
+
+def galeria_echada(buz):
+    """Ancho de galería (m) que Ramanathan pide para perforar en paralelo con la galería centrada en la veta."""
+    return _interp(buz, sorted((k, v[0]) for k, v in ECHADAS.items()))
+
+
+RANGO_KH = dict(HD=(89, 114, "diámetro", "mm"), B=(2.2, 3.0, "burden", "m"), CS=(2.1, 2.9, "distancia media entre cargas", "m"), ED=(.9, 1.25, "densidad del explosivo", "g/cm³"),
+                TS=(2.5, 30, "resistencia a tracción", "MPa"), FD=(1, 4, "fracturas por metro", ""), IS=(1, 10, "esfuerzo in situ", "MPa"))
+
+
+def khodayari(HD, B, CS, ED, TS, FD, IS=1.0):
+    """P20, P50 y P80 (cm) de un anillo en abanico, y las variables fuera del rango del estudio. Regresión de 34 simulaciones calibradas con la mina Ernest Henry (sublevel caving: rompe contra roca suelta)."""
+    k = CS * B / (ED * HD)
+    p = [-59.64 - 2.11 * IS + 1548.30 * k + 1.95 * TS * FD, -10.04 - 3.52 * IS + 2186.36 * k + 3.26 * TS * FD, 135.17 - 4.46 * IS + 2347.81 * k + 17.35 * TS / FD]
+    v = dict(HD=HD, B=B, CS=CS, ED=ED, TS=TS, FD=FD, IS=IS)
+    return [q / 10 for q in p], [f"{n} {v[c]:.3g} {u}".strip() + f" (estudio: {a:g} a {b:g})" for c, (a, b, n, u) in RANGO_KH.items() if not a - 1e-9 <= v[c] <= b + 1e-9]
+
+
 # ------------------------------------------------------------------ chimeneas y slot
 def alivio_necesario(L):
     """Rouse (2024), fig. 1, línea media digitalizada entre 3.4 y 20 m: alivio efectivo (mm) para romper una chimenea ciega de L metros."""
@@ -177,6 +204,25 @@ def revisar(res, labor, macizo=None, fams=(), m=None, disparo=None):
         if macizo and macizo["ucs"] <= 50:
             add("Burden en roca blanda", f"{1000 * B / D:.0f}·D", "35 a 40·D", 35 <= 1000 * B / D <= 40,
                 "Sale de una simulación con σci = 35 MPa y taladro de 102 mm, sin voladura de comprobación.", "himanshu")
+    # --- taladros largos desde galerías
+    if (g := res.p.get("largos")) and (t := res.p.get("rotura")):
+        add("Traslape de grietas entre taladros vecinos, en el fondo", f"{100 * t['traslape']:.0f} %", "2 a 12 %", .0 <= t["traslape"] <= .12 if t["traslape"] <= .12 else None,
+            f"Cada taladro rompe {t['r']:.2f} m según K, α y la VPP crítica de tu mineral, y están a {t['S']:.2f} m. " + ("Las grietas no se juntan: en una mina con traslape nulo salieron bolones de hasta 1.29 m aunque el P80 fue de 29 cm. "
+            if t["traslape"] < 0 else "La malla es más cerrada que lo que pide Aegis: hay margen para abrirla. " if t["traslape"] > .12 else "") + "Depende mucho de K y α: calíbralos con monitoreo antes de cambiar la malla.", "nong")
+        if g["buz"] <= 62 and not g["transversal"]:
+            w, b1 = galeria_echada(g["buz"]), 2.3 if g["buz"] > 55 else 2.0
+            add("Veta echada: altura del tajeo", f"{g['alto']:.0f} m", "15 a 20 m", g["alto"] <= 20, "En su modelo, pasar de 20 a 30 m sube la dilución de 12 a 20 %. Largo del tajeo: 10 a 15 m.", "ramanathan")
+            add("Veta echada: ancho de galería para taladros paralelos", f"{g['galeria']:.1f} m", f"{w:.1f} m, centrada en la veta", None,
+                "Con la geometría de tu equipo suele bastar menos si corres la galería hacia arriba del buzamiento; la app te dice cuánto en «Anillo por anillo».", "ramanathan")
+            add("Veta echada: burden entre anillos", f"{g['B']:.2f} m", f"hasta {b1} m, con Ø 76 a 89 mm", g["B"] <= b1, "Con más burden queda mineral sin romper en la caja piso. Dispara anillo por anillo, no varios juntos: 30 a 70 ms entre taladros y unos 100 ms entre anillos.", "ramanathan")
+        s = [q["socava"][0 if res.p.get("techo_izq") else 1] for q in res.p["anillos"]], [q["socava"][1 if res.p.get("techo_izq") else 0] for q in res.p["anillos"]]
+        if not g["transversal"] and max(map(max, s)) > .3:
+            add("Socavación de las cajas por la galería inferior", f"techo {max(s[0]):.1f} m · piso {max(s[1]):.1f} m", "la menor posible", None,
+                "En 31 tajeos de la mina Pope John (vetas de 0.2 a 0.5 m, galería de 4.5 m) fue lo que más pesó en la dilución. Allí ayudó cerrar la malla de 1.5 × 1.5 m a 0.7 × 1.2 m y no cargar los 2.5 m junto a la boca en la caja techo: "
+                "el ancho real bajó de 2.94 a 2.34 m.", "ricketts")
+        if g["transversal"] and g["planos"]:
+            add("Taladros casi horizontales arriba del anillo", f"{g['planos']} por anillo", "ninguno", False,
+                "En Musselwhite cortaban la corona plana y la caja techo. Los quitaron, inclinaron la fila de arriba para dejar la corona arqueada y pusieron cables de 10 m en todo el techo: no volvieron a tener fallas importantes.", "perry")
     # --- macizo
     if macizo:
         q = macizo["rqd"]

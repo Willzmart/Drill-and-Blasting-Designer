@@ -10,7 +10,7 @@ from comun import estructuras as es
 from comun import macizo as mz
 from core import energy as en
 from core import viz
-from core.produccion import PROD_METHODS
+from core.produccion import LARGOS, PROD_METHODS
 from nucleo import frente, juntas, vistas3d
 from superficie.graficos import FAMILIAS
 from vistas.dibujo import ver as ver3d
@@ -115,6 +115,11 @@ def _paredes(res, k, o):
     if k != "Producción":
         return ()
     d = math.radians(o.dip_deg) if res.metodo in PROD_METHODS[:2] else math.pi / 2
+    if res.metodo == LARGOS:
+        from core.produccion import veta
+        c, t, _, _ = veta(o)
+        n = np.array([-t, 1.0, -c])
+        return [("las cajas o paredes", n / np.linalg.norm(n))]
     P = [("las cajas o paredes", np.array([0.0, math.sin(d), -o.dip_side * math.cos(d)]))]
     return P + ([("el techo", np.array([0.0, 0.0, 1.0]))] if res.metodo in (PROD_METHODS[2], *PROD_METHODS[5:8]) else [])
 

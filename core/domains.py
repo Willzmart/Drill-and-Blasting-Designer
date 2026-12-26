@@ -121,6 +121,14 @@ def contacts(o, methods, dom: DomainOptions, ore: Rock):
         area = W * (z_top - z_lo)
         if o.fan_type != "Descendente" and dom.back is not None:
             out.append(dict(name="Techo (corona)", rock=dom.back, a=(-W / 2, z_top), b=(W / 2, z_top), color="#8c564b"))
+    elif m == methods[9]:                 # taladros largos desde galerías: la sección real de la veta
+        from .produccion import veta
+        H = o.height
+        c, _, wh, _ = veta(o)
+        yt, yb = c * H / 2, -c * H / 2
+        left, right = ((yt - wh / 2, H), (yb - wh / 2, 0.0)), ((yt + wh / 2, H), (yb + wh / 2, 0.0))
+        hw_left = c > 0 if abs(c) > 0.02 else (dom.hw_side < 0)
+        center, area = (0.0, H / 2), wh * H
     else:
         H = o.height
         dip = o.dip_deg if m in (methods[0], methods[1]) else 90.0
@@ -150,6 +158,9 @@ def _finish_contacts(out, center, dom=None):
 
 def _dist(row, c, s, o):
     y = row["Y0"] + row["uy"] * s
+    if o.method.startswith("Taladros largos desde"):              # la veta se aparta de la galería al avanzar
+        from .produccion import veta
+        y -= veta(o)[1] * (row["X0"] + row["ux"] * s)
     z = row["Z0"] + row["uz"] * s
     d = float(np.dot(np.array([y, z]) - np.array(c["a"]), c["n"]))
     return d, d - (o.e_coll + o.alpha * s)
@@ -349,8 +360,10 @@ def apply_domains(rows, o, methods, dom: DomainOptions, ore: Rock, w_cart, lg, w
            f"σt·Vp/E = {ore.st:.1f}·{ore.Vp:.0f}/{ore.E:.0f}; ρ = {ore.rho:.2f} t/m³")
     lg.add(F, "Modelo de vibración", "—", f"Holmberg–Persson K = {dom.K:.0f}, α = {dom.alpha:.2f}", "",
            f"umbral de sobrerotura = {dom.n_ob:.1f} × VPP crítica de cada roca")
-    t_ore = area * ore.rho
-    t_w, tab = 0.0, []
+    parte = min(1.0, o.veta_m / o.width) if getattr(o, "veta_m", None) else 1.0      # tajeo más ancho que la veta: el resto es caja que se rompe a propósito
+    rho_c = sum(c["rock"].rho for c in cons[:2]) / 2
+    t_ore, t_plan = area * parte * ore.rho, area * (1 - parte) * rho_c
+    t_w, tab = t_plan, []
     for a, a0 in zip(an, an0):
         c = a["c"]
         rk = c["rock"]
@@ -397,7 +410,10 @@ def apply_domains(rows, o, methods, dom: DomainOptions, ore: Rock, w_cart, lg, w
                                 f"{max(br):.2f} m): riesgo de mineral pegado a la pared (subrotura).")
     dil = t_w / (t_ore + t_w) if (t_ore + t_w) > 0 else 0.0
     lg.add(F, "Mineral por metro de corrida", "t_m", t_ore, "t/m", "área de mineral de la sección × ρ")
-    lg.add(F, "Estéril por sobrerotura", "t_e", t_w, "t/m", "Σ ELOS·L_pared·ρ_caja")
+    if t_plan > 0:
+        lg.add(F, "Estéril por abrir más que la veta", "t_p", t_plan, "t/m", f"potencia {o.veta_m:.2f} m en un tajeo de {o.width:.2f} m")
+        lg.add(F, "Dilución planeada", "D_p", 100 * t_plan / (t_ore + t_plan), "%", "t_p / (t_m + t_p)")
+    lg.add(F, "Estéril total" if t_plan > 0 else "Estéril por sobrerotura", "t_e", t_w, "t/m", "Σ ELOS·L_pared·ρ_caja" + (" + t_p" if t_plan > 0 else ""))
     lg.add(F, "Dilución estimada", "D", 100 * dil, "%", "t_e / (t_m + t_e)")
     g_dil = dom.grade * (1 - dil) if dom.grade else None
     if g_dil is not None:
@@ -431,7 +447,7 @@ def apply_domains(rows, o, methods, dom: DomainOptions, ore: Rock, w_cart, lg, w
     return dict(rp=rp, contacts=[dict(name=a["c"]["name"], a=a["c"]["a"], b=a["c"]["b"], n=list(a["c"]["n"]),
                                color=a["c"]["color"], elos=a["elos"], elos0=a0["elos"], ppv_c=a["c"]["ppv_c"],
                                thr=a["c"]["thr"]) for a, a0 in zip(an, an0)],
-                dilution=dil, t_ore=t_ore, t_waste=t_w, grade=dom.grade, grade_dil=g_dil, unit=dom.grade_unit,
+                dilution=dil, t_ore=t_ore, t_waste=t_w, t_plan=t_plan, dil_plan=t_plan / (t_ore + t_plan) if t_plan else 0.0, grade=dom.grade, grade_dil=g_dil, unit=dom.grade_unit,
                 table=tab, n_adj=n_adj, ore_ppv=ore.ppv_crit, n_ob=dom.n_ob,
                 pvc_m=sum(r.get("pvc_m", 0.0) for r in rows))
 

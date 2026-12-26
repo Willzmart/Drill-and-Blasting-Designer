@@ -572,11 +572,32 @@ def salidas(tiempos, junta):
     return g
 
 
+def tandas(tiempos, junta, ventana):
+    """{tiempo real: tiempo de cálculo}. Si los retardos se encadenan durante más de dos ventanas, resolverlos de corrido dejaría la roca rota en su sitio y
+    enterraría a los taladros siguientes. Entonces la cadena se parte en tandas de una ventana, y cada tanda se resuelve como una salida aparte."""
+    o, t = {}, 0.
+    for g in salidas(tiempos, junta):
+        B = [[g[0]]]
+        for x in g[1:]:
+            if g[-1] - g[0] > 2 * ventana and x - B[-1][0] >= ventana - 1e-9:
+                B.append([x])
+            else:
+                B[-1].append(x)
+        for q in B:
+            t = max(t, q[0])
+            o.update({x: t + x - q[0] for x in q})
+            t += q[-1] - q[0] + max(junta, ventana) * 1.01
+    return o
+
+
 def volar(m, cargas, ventana, planos, sensores=(), fotos=16, vmin=1., avance=None, junta=None):
     """Detona las cargas por salidas. cargas: dict(a, b, d, q, rho, vod, t, cebo, taco=(p, q) | None, mitad).
     planos: [(eje, posición)] de las secciones que se guardan. Devuelve N(fotos, salidas, vuelo, registros)."""
+    real = tandas([c["t"] for c in cargas], junta or ventana, ventana)
+    cargas = [dict(c, t=real[c["t"]]) for c in cargas]
+    real = {v: k for k, v in real.items()}
     G = salidas([c["t"] for c in cargas], junta or ventana)
-    o = N(fotos=[], salidas=[], vuelo=[], tam=[], reg=[], planos=planos, h=m.h, o=m.o, forma=m.forma)
+    o = N(fotos=[], salidas=[], vuelo=[], tam=[], reg=[], planos=planos, h=m.h, o=m.o, forma=m.forma, vacios=[np.packbits(m.tipo == VACIO)])
     n0 = int((m.tipo > 0).sum())
     for c in cargas:                                             # el taladro cargado existe desde el inicio; el taco es material suelto
         c["n"] = m.carga(c["a"], c["b"], c["d"], c["q"], c["rho"], c["vod"], c["t"], c["cebo"], c.get("alfa", 1.5), c.get("agua", False))
@@ -598,7 +619,7 @@ def volar(m, cargas, ventana, planos, sensores=(), fotos=16, vmin=1., avance=Non
                 A = (A[:-1, :-1] + A[1:, :-1] + A[:-1, 1:] + A[1:, 1:]) / 4
                 T = m.tipo[tuple(sl)]
                 q.append((np.where(T == VACIO, np.nan, A).astype(np.float32), np.where(T == VACIO, np.nan, m.D[tuple(sl)]).astype(np.float32)))
-            o.fotos.append(N(t=m.t, salida=k, planos=q))
+            o.fotos.append(N(t=m.t - t0 + real[t0], salida=k, planos=q))
             if avance:
                 avance((k + (m.t - t0) / dur) / len(G))
         return f
@@ -607,14 +628,15 @@ def volar(m, cargas, ventana, planos, sensores=(), fotos=16, vmin=1., avance=Non
         m.t = t0
         if len(sensores):
             m.sensores(sensores, dur)
-        m.correr(dur, dur / fotos, foto(k))
+        m.correr(dur, dur / (fotos if len(G) < 25 else 3), foto(k))
         if len(sensores):
             o.reg.append((t0, m.dt, m.reg[:m.nreg].copy()))
         solo = all(q.get("pre") for q in cargas if g[0] - 1e-9 <= q["t"] <= g[-1] + 1e-9)
         c, v, z = (np.zeros((0, 3)), np.zeros((0, 3)), np.zeros(0)) if solo else m.desprender(vmin, k == len(G) - 1)      # el precorte no desplaza roca
         o.vuelo.append((k, m.o + (c + .5) * m.h, v))
         o.tam.append(z)
-        o.salidas.append(N(pre=solo, t=g[0], n=len(g), vol=len(c) * m.h ** 3, vmax=float(np.percentile(np.sqrt((v ** 2).sum(1)), 95)) if len(v) else 0., roto=float((m.D > .9).sum() * m.h ** 3)))
+        o.salidas.append(N(pre=solo, t=real[g[0]], n=len(g), vol=len(c) * m.h ** 3, vmax=float(np.percentile(np.sqrt((v ** 2).sum(1)), 95)) if len(v) else 0., roto=float((m.D > .9).sum() * m.h ** 3)))
+        o.vacios.append(np.packbits(m.tipo == VACIO))
         m.reposo()
     o.vol0 = n0 * m.h ** 3
     return o
@@ -684,6 +706,13 @@ def caso_frente(holes, relief, contorno, tiempos, exps, roca, h=.15, margen=1.5,
     m.proy = dentro3 & (np.broadcast_to(Y, m.forma) > 0) & (np.broadcast_to(Y, m.forma) < float((holes.uy * holes.L).median()))
     m.dentro = dentro3
     return m, cargas
+
+
+def lado_talud(R, celdas):
+    """Lado del elemento para simular el banco entero con cerca de `celdas` elementos."""
+    p = R.p
+    v = p.nt * p.S * (p.nf * p.B + 2.5 * p.B + p.H / 3) * (p.H + p.J + 3)
+    return max(.2, min((v / celdas) ** (1 / 3), p.B / 5))
 
 
 def caso_talud(R, roca, h=.3, franjas=1, filas=None, atras=None, bajo=3., fallas=(), alfa=1.5, factor=1., precorte=0., juntas=(), previo=None, freatico=None, mojado=False):
@@ -814,7 +843,7 @@ def _caso(o, lo, hi, bordes, h, roca, holes, relief, tiempos, exps, vacio, proy,
             if s1 - s0 > 1e-3:
                 C.append(dict(k, a=a + u * s0, b=a + u * s1, q=q, cebo=a + u * ((tope if cebo_boca else fin) if not recorta else (s0 if cebo_boca else s1)),
                               taco=(a, a + u * (tope - .02)) if s0 == tope and tope > h / 2 else None))
-    m.factor, m.loc = factor, loc
+    m.factor, m.loc, m.giro, m.origen = factor, loc, R, o          # origen y giro: de los ejes del modelo a los de la labor
     m.proy = proy(*XL, *G) & (m.tipo != VACIO)
     return m, C
 
@@ -822,7 +851,7 @@ def _caso(o, lo, hi, bordes, h, roca, holes, relief, tiempos, exps, vacio, proy,
 TRAMO = 4.                                                       # m de chimenea que se simulan cuando la carga es más larga
 
 
-def caso_pozo(D, tiempos, roca, h, margen=1.5, **kw):
+def caso_pozo(D, tiempos, roca, h, margen=1.5, entero=False, **kw):
     """Chimenea, pique o slot con sus taladros reales. D: diseño (holes, relief, contorno, sc, metodo, marco, avance, exps). z es el eje de la labor."""
     from shapely import contains_xy
     from shapely.geometry import Polygon
@@ -830,7 +859,7 @@ def caso_pozo(D, tiempos, roca, h, margen=1.5, **kw):
     pol, sube = Polygon(C), bool(sc.get("up")) or sc.get("length") is not None      # con taladros largos, el tramo rompe hacia el nivel inferior
     z = np.array([(r.Z0 + r.uz * q[0], r.Z0 + r.uz * q[1]) for r in H.itertuples() for q in r.cargas])
     fondo = float(np.abs(z).max())
-    corto = fondo > TRAMO + 1
+    corto = fondo > TRAMO + 1 and not entero
     L = TRAMO if corto else fondo
     av = min(float(D.get("avance") or L), L)
     a, b = C.min(0) - margen, C.max(0) + margen
@@ -861,7 +890,7 @@ def _lado(vol, celdas, B, partes=5.):
     return max(.08, min((vol / celdas) ** (1 / 3), B / partes))
 
 
-def caso_tajeo(D, tiempos, roca, filas=2, celdas=90000, margen=1.8, **kw):
+def caso_tajeo(D, tiempos, roca, filas=2, celdas=90000, margen=1.8, partes=4., **kw):
     """Tajeo con sus taladros reales, según el método. Devuelve (modelo, cargas, N(tipo, filas usadas, ancho y alto del tajeo en ejes locales…)).
 
     abanico: anillos completos con la galería; cráter (VCR): cargas al fondo sobre el corte inferior, repetido a lo largo; paralelos: de largo completo si miden hasta 9 m;
@@ -871,30 +900,36 @@ def caso_tajeo(D, tiempos, roca, filas=2, celdas=90000, margen=1.8, **kw):
     B, g = float(H.B.median()), sorted(set(H.grupo[~H.zona.str.startswith("Recorte") & (H.zona != "Zapatera")]))
     P, U = H[["X0", "Y0", "Z0"]].to_numpy(float), H[["ux", "uy", "uz"]].to_numpy(float)
     ez = D["marco"].M[:, 2]
+    filas = min(filas, len(g)) if not me.startswith("VCR") else filas
     kw = dict(kw, arriba=ez, piso=z0)
     if "abanico" in me:
         from shapely import contains_xy
         from shapely.geometry import Polygon
         H = H[H.grupo.isin(g[:filas])]
         k, B = D["marco"].corte, float(H.B.median())              # anillo inclinado: x avanza k·z
+        t, pol_ = sc.get("deriva", 0.), sc.get("seccion")          # la veta se aparta de la galería t metros por metro de avance
+        if pol_ is not None:
+            k = sc["inclina"]
+            q = np.array([y for y, _ in pol_])
+            y0, y1 = min(q.min(), q.min() + t * filas * B), max(q.max(), q.max() + t * filas * B)
         xf, al = float(H.X0.max() + k * (z1 - z0)), k * (z1 - z0)
         lo, hi = np.array([-max(.8, .6 * B), y0 - margen, z0 - margen]), np.array([xf + 1.2 * B + .5, y1 + margen, z1 + margen])
-        h = _lado(np.prod(hi - lo), celdas, B, 4.)
+        h = _lado(np.prod(hi - lo), celdas, B, partes)
         lo[0] = -math.ceil(-lo[0] / h) * h
-        pol = Polygon(D["contorno"])
+        pol = Polygon(D["contorno"] if pol_ is None else pol_)
         gal = [Polygon(t[0]) for t in sc.get("drifts3d") or []]
-        sec = lambda Y, Z: contains_xy(pol, Y, Z)
+        sec = lambda Y, Z, X=0.: contains_xy(pol, Y - t * (X - k * (Z - z0)), Z)
         cara = lambda Z: k * (Z - z0)
 
         def vacio(X, Y, Z, *_):
-            v = sec(Y, Z) & (X < cara(Z))
+            v = sec(Y, Z, X) & (X < cara(Z))
             for q in gal:                                         # la galería de perforación, donde están las bocas
                 v |= contains_xy(q, Y, Z)
             return v
-        proy = lambda X, Y, Z, *_: sec(Y, Z) & (X >= cara(Z)) & (X <= cara(Z) + filas * B)
+        proy = lambda X, Y, Z, *_: sec(Y, Z, X) & (X >= cara(Z)) & (X <= cara(Z) + filas * B)
         m, C = _caso((0, 0, 0), lo, hi, "aaaaaa", h, roca, H, None, tiempos, D["exps"], vacio, proy, H.d_mm / 1000, **kw)
         return m, C, N(tipo="abanico", filas=min(filas, len(g)), y=(y0, y1), z=(z0, z1), x=(0., filas * B), B=B, ejes=("Avance (m)", "Ancho (m)", "Altura (m)"), corte=(0, .5 * B), al=al,
-                       zonas=dict(cajas=1, techo=2), vol=filas * B * (y1 - y0) * (z1 - z0))
+                       zonas=dict(cajas=1, techo=2), vol=min(filas, len(g)) * B * pol.area)
     if me.startswith("VCR"):
         q = [min(r.cargas, key=lambda c: abs(r.Z0 + r.uz * c[1] - z0)) for r in H.itertuples()]      # la pega de abajo
         H = H.assign(cargas=[[c] for c in q])
@@ -905,7 +940,7 @@ def caso_tajeo(D, tiempos, roca, filas=2, celdas=90000, margen=1.8, **kw):
         H = H[H.X0.round(3).isin(xs)]
         t = max(r.Z0 + r.uz * r.cargas[0][0] for r in H.itertuples()) - z0
         lo, hi = np.array([xs[0] - S / 2, y0 - margen, z0 - .8]), np.array([xs[-1] + S / 2, y1 + margen, z0 + t + max(1.5, B)])
-        h = _lado(np.prod(hi - lo), celdas, B, 8.)
+        h = _lado(np.prod(hi - lo), celdas, B, 2 * partes)
         h = (hi[0] - lo[0]) / max(3, round((hi[0] - lo[0]) / h))
         lo[2] = z0 - math.ceil(.8 / h) * h
         vacio = lambda X, Y, Z, *_: (Z < z0) & (Y > y0) & (Y < y1)
@@ -948,7 +983,7 @@ def caso_tajeo(D, tiempos, roca, filas=2, celdas=90000, margen=1.8, **kw):
         m, C = _caso(o, lo, hi, "aaaass", h, roca, H, None, tiempos, D["exps"], vacio, proy, H.d_mm / 1000, R=R, corrida=True, **kw)
         return m, C, N(tipo="rebanada", z=(lo[2], hi[2]), ejes=("Hacia el macizo (m)", "Ancho (m)", "A lo largo del taladro (m)"), corte=(2, z), vol=ult * s * (hi[2] - lo[2]), **comun)
     lo[2], hi[2] = -.8, L + 1.
-    h = _lado(np.prod(hi - lo), celdas, B1, 5.)
+    h = _lado(np.prod(hi - lo), celdas, B1, 1.25 * partes)
     lo[[0, 2]] = [-math.ceil(-q / h) * h for q in lo[[0, 2]]]
     e = 1. if w[2] >= 0 else -1.
     boca = float(P[:, 2].mean())

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import streamlit as st
 
-VERSION = "21.0"
+VERSION = "25.0"
 RAIZ = Path(__file__).resolve().parent
 PAQUETES = ("calculos", "comun", "core", "nucleo", "superficie", "vistas")
 
@@ -65,11 +65,16 @@ SOST = {"tajeo": (tajeo, "Tajeo y labores (3D)", "view_in_ar"), "luz": (luz, "Lu
 
 def _vista(mod, compartidos=False):
     def render():
-        ss.pop("_ejemplo", None)
+        for k in ("_ejemplo", "_del_macizo"):
+            ss.pop(k, None)
         aviso = st.empty()
         mod.render()
         if ss.get("_ejemplo"):
             aviso.warning("Esta página muestra datos de roca de un ejemplo del libro, distintos de los de otras páginas. Llena primero «Macizo rocoso» para usar los tuyos en toda la app.")
+        elif ss.get("_del_macizo"):
+            with aviso.container():
+                st.caption("Los campos bloqueados vienen de «Macizo rocoso».")
+                st.page_link(P["macizo"], label="Editar en Macizo rocoso", icon=":material/landscape:")
         if compartidos:
             st.divider()
             st.caption(f"Valores que se pasan entre módulos: σ1 = {ss.sigma_1:.2f} MPa · σ2 = {ss.sigma_2:.2f} MPa · peso a sostener = "

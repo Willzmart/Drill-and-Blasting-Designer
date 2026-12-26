@@ -16,10 +16,13 @@ NO_CLAVE = {"help", "on_change", "args", "kwargs", "format_func", "width", "labe
 AJENAS = ("w_", "ed_", "archivo_", "mz_", "tbl_")       # claves que ya administra otra parte de la app
 
 
+def clave_de(pagina, tipo, a, kw=()):
+    return f"m_{tipo}_" + hashlib.md5(repr((pagina, a, sorted(dict(kw).items()))).encode()).hexdigest()[:16]
+
+
 def _clave(tipo, a, kw):
     a = [x for x in a if not callable(x)]
-    k = sorted((n, v) for n, v in kw.items() if n not in NO_CLAVE)
-    return f"m_{tipo}_" + hashlib.md5(repr((st.session_state.get("_pag"), a, k)).encode()).hexdigest()[:16]
+    return clave_de(st.session_state.get("_pag"), tipo, a, {n: v for n, v in kw.items() if n not in NO_CLAVE})
 
 
 def _envolver(tipo, original):
@@ -53,7 +56,7 @@ def entrar(pagina):
     ss = st.session_state
     if ss.get("_pag") == pagina:
         return False
-    ss["_pag"] = pagina
+    ss["_previa"], ss["_pag"] = ss.get("_pag"), pagina
     ss["_visita"] = ss.get("_visita", 0) + 1
     for k, v in ss.get("_mem", {}).get(pagina, {}).items():
         ss[k] = v

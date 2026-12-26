@@ -104,18 +104,20 @@ def _estructuras(ls, rumbo):
 
 
 def _macizo(t):
-    m, d = {}, macizo.datos()
+    m = dict(macizo.datos())
     with st.expander("4 · Macizo y sostenimiento", expanded=False):
-        cc = st.columns(4)
-        for i, k in enumerate(("rmr", "q", "rqd", "gamma", "ucs", "prof", "k")):
-            m[k] = macizo.campo(cc[i % 4], k)
-        m["jn"] = macizo.campo(cc[3], "jn", "Jn")
-        cc = st.columns(4)
-        m["jr"] = macizo.campo(cc[0], "jr", "Jr")
-        m["ja"] = cc[1].number_input("Ja (alteración)", .75, 20., 1., .25, help="Solo se usa en el N′ del gráfico de estabilidad del tajeo.")
+        macizo.resumen(st, m, ("ucs", "gamma", "rmr", "rqd", "q", "jn", "jr"), "Mineral" if m["cajas"] else "Roca")
+        if m["cajas"] and any(c.nombre == "Caja techo" for c in t.caras):
+            m["por_cara"] = {n: macizo.actual(i) for i, n in ((1, "Caja techo"), (2, "Caja piso"))}
+            for n, q in m["por_cara"].items():
+                st.markdown(f"**{n}:** {macizo.texto(q, ('ucs', 'gamma', 'rmr', 'rqd', 'q'))}")
+        cc = st.columns(3)
+        m["prof"], m["k"] = macizo.campo(cc[0], "prof"), macizo.campo(cc[1], "k")
+        m["ja"] = cc[2].number_input("Ja (alteración)", .75, 20., 1., .25, help="Solo se usa en el N′ del gráfico de estabilidad del tajeo.")
         o = SimpleNamespace()
-        o.fs = cc[2].number_input("Factor de seguridad", 1., 3., 1.5, .1)
-        o.smax = cc[3].number_input("Espaciamiento máximo de pernos (m)", .8, 2., 1.5, .1)
+        cc = st.columns(2)
+        o.fs = cc[0].number_input("Factor de seguridad", 1., 3., 1.5, .1)
+        o.smax = cc[1].number_input("Espaciamiento máximo de pernos (m)", .8, 2., 1.5, .1)
         cc = st.columns(4)
         o.perno = cc[0].selectbox("Perno", tj.PERNOS)
         o.cxt = cc[1].selectbox("Cables por taladro", [1, 2])

@@ -216,14 +216,15 @@ def render():
         c1, c2, c3, c4 = st.columns(4)
         ancho = c1.number_input("Ancho (m)", 1.0, 30.0, float((ss.get("malla") or {}).get("ancho", 4.0)), 0.1)
         alto = c2.number_input("Alto (m)", 1.0, 30.0, float((ss.get("malla") or {}).get("alto", 4.0)), 0.1)
-        gamma = macizo.campo(c3, "gamma")
+        gamma = macizo.actual()["gamma"]
+        c3.metric("Densidad (t/m³)", f"{gamma:.2f}", help="Viene de Macizo rocoso.")
         usar_p = c4.toggle("Limitar por persistencia", value=True)
         c1, c2, c3 = st.columns(3)
         perno = c1.selectbox("Perno", ["Helicoidal 19 mm grado 75"] + list(pe.PERNOS_FRICCION), key="cu_p")
         if perno.startswith("Helicoidal"):
             cap = pe.perno_helicoidal(19, 5270, 200, 38, 285).capacidad_kg / 1000
         else:
-            tm = ev.adherencia("Split Set 39 mm" if perno.startswith("Split") else "Inflable tipo Swellex", macizo.datos()["rmr"])[0]
+            tm = ev.adherencia("Split Set 39 mm" if perno.startswith("Split") else "Inflable tipo Swellex", macizo.actual()["rmr"])[0]
             cap = min(tm * 1.0, pe.perno_tubular(**pe.PERNOS_FRICCION[perno]).capacidad_kg / 1000)
             st.caption(f"Capacidad por adherencia: {tm:.1f} t/m en 1 m anclado detrás de la cuña. Con pernos más largos sería mayor; confírmala con ensayos de arranque.")
         esp = c2.number_input("Espaciamiento de pernos (m)", 0.5, 3.0, 1.5, 0.1, key="cu_e")

@@ -1,6 +1,6 @@
 import streamlit as st
 
-from comun.macizo import o_ejemplo
+from comun.macizo import fijo, o_ejemplo
 from calculos import cable_bolting as cb
 from calculos import dibujo3d
 from vistas.dibujo import ver
@@ -21,7 +21,7 @@ def render():
         cc = st.columns(3)
         lc = cc[0].number_input("Longitud del cable (m)", 2.0, 30.0, 9.0, 0.5)
         e = cc[1].number_input("Espaciamiento E (m)", 0.5, 4.0, 1.5, 0.1)
-        g = cc[2].number_input("γ (t/m³)", 1.5, 5.0, o_ejemplo("gamma", 2.7), 0.05)
+        g = cc[2].number_input("γ (t/m³)", 1.5, 5.0, o_ejemplo("gamma", 2.7), 0.05, disabled=fijo())
         cc = st.columns(2)
         n_c = cc[0].number_input("Cables por taladro", 1, 6, 3)
         fs_min = cc[1].number_input("FS mínimo", 1.0, 3.0, 1.5, 0.1)
@@ -36,8 +36,8 @@ def render():
     with t2:
         cc = st.columns(3)
         span = cc[0].number_input("Span (m)", 2.0, 30.0, 9.7, 0.1)
-        g2 = cc[1].number_input("γ (t/m³) ", 1.5, 5.0, o_ejemplo("gamma", 2.6), 0.05)
-        rmr = cc[2].number_input("RMR89", 0, 100, o_ejemplo("rmr", 44))
+        g2 = cc[1].number_input("γ (t/m³) ", 1.5, 5.0, o_ejemplo("gamma", 2.6), 0.05, disabled=fijo())
+        rmr = cc[2].number_input("RMR89", 0, 100, o_ejemplo("rmr", 44), disabled=fijo())
         tipo2 = st.selectbox("Cable ", list(cb.CABLES))
         cab2 = cb.CABLES[tipo2]
         cc = st.columns(3)

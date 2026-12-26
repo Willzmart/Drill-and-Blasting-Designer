@@ -1,7 +1,7 @@
 import pandas as pd
 import streamlit as st
 
-from comun.macizo import o_ejemplo
+from comun.macizo import fijo, o_ejemplo
 from calculos import cimbras as ci
 from calculos.dibujo import Sostenimiento
 from vistas import dibujo
@@ -22,10 +22,10 @@ def render():
         h = cc[2].number_input("Altura del hastial h' (m)", 0.1, 10.0, 1.5, 0.1)
         cc = st.columns(3)
         modo = cc[0].radio("Carga", ["Desde RMR (Cuadro 14)", "Presión directa"])
-        gamma = cc[1].number_input("γ (t/m³)", 1.5, 5.0, o_ejemplo("gamma", 2.5), 0.05)
+        gamma = cc[1].number_input("γ (t/m³)", 1.5, 5.0, o_ejemplo("gamma", 2.5), 0.05, disabled=fijo())
         a = cc[2].number_input("Espaciamiento a (m)", 0.3, 3.0, 1.0, 0.1)
         if modo.startswith("Desde"):
-            rmr = st.slider("RMR", 0, 100, o_ejemplo("rmr", 30))
+            rmr = st.slider("RMR", 0, 100, o_ejemplo("rmr", 30), disabled=fijo())
             alfa = ci.alfa_cuadro14(rmr)
             p = alfa * la * gamma
             st.caption(f"α = {alfa} (Cuadro N°14) → presión = {p:.2f} t/m²")
@@ -73,7 +73,7 @@ def render():
     with t2:
         st.caption("Criterio de convergencia (minas alemanas), ec. 38 a 40.")
         cc = st.columns(2)
-        hp = cc[0].number_input("Profundidad H (m)", 10.0, 3000.0, o_ejemplo("prof", 370.0), 10.0)
+        hp = cc[0].number_input("Profundidad H (m)", 10.0, 5000.0, o_ejemplo("prof", 370.0), 10.0, disabled=fijo())
         m = cc[1].number_input("Espesor del manto / zona disturbada m (m)", 0.5, 50.0, 10.0, 0.5)
         kt = ci.KT[cc[0].selectbox("Relleno de las nervaduras (Kt)", list(ci.KT), index=1)]
         kf = ci.KF[cc[1].selectbox("Roca del techo (Kf)", list(ci.KF), index=3)]

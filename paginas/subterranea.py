@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+from shapely.geometry import Polygon
 
 from core import energy as en
 from core import fragmentation as fr
@@ -30,12 +31,13 @@ from core.common import (CARTRIDGES, EXPLOSIVES, EXSANEL_LP, EXSANEL_MS, FANEL_M
 from core.cuts import CUT_NOTES, CUT_TYPES
 from core.domains import EDGE_MODES, EDGE_TECH, GRADE_UNITS, PVC_ID_MM, DomainOptions
 from core.drilling import DrillSetup
+from nucleo import evidencia as ev
 from core.slot import SLOT_BLAST, SLOT_CUTS, SLOT_DIR, SlotOptions, run_slot
 
 SLOT_METHOD = "Chimenea slot con Simba (taladros largos)"
 VEIN_METHOD = "Avance de producción (galería en veta)"
 from core.vein import HW_SIDES, SEL_ORDERS, VeinOptions, apply_selective, apply_vein, selective_cut_x
-from core.produccion import CE0_TABLE, CRITERIA, DEFAULTS, FAN_STEMMING, PROD_METHODS, ProdOptions, burden_por_confinamiento, confinamiento, ensayo_crater, run_produccion
+from core.produccion import CE0_TABLE, CRITERIA, DEFAULTS, DESDE, FAN_STEMMING, LARGOS, METODOS_UI, PROD_METHODS, TRAZADOS, ProdOptions, ancho_paralelo, burden_por_confinamiento, confinamiento, ensayo_crater, run_produccion
 from core.sections import GALLERY_TYPES, PRESETS, VERTICAL_TYPES, build_section, build_vertical_section
 from comun import macizo as mz
 from comun import evidencia_ui, frente_ui, juntas_ui, labor_ui
@@ -111,65 +113,28 @@ def explosive_picker(label, default, cart_default, key, allow_bulk=True):
 ROCK_MODES = ["Un solo dominio litológico", "Por dominios: mineral, caja techo y caja piso"]
 
 
-def rock_domain_inputs(prefix, d):
-    """Propiedades geomecánicas completas de un dominio (caja techo o caja piso)."""
-    c1, c2 = st.columns(2)
-    rmr = c1.number_input("RMR", 5, 100, d["RMR"], key=prefix + "rmr")
-    gsi = c2.number_input("GSI", 5, 100, d["GSI"], key=prefix + "gsi")
-    rqd = c1.number_input("RQD (%)", 1, 100, d["RQD"], key=prefix + "rqd")
-    ucs = c2.number_input("σci (MPa)", 5.0, 350.0, d["UCS"], 5.0, key=prefix + "ucs")
-    rho = c1.number_input("Densidad (t/m³)", 1.8, 4.5, d["rho"], 0.01, key=prefix + "rho")
-    q = c2.number_input("Q de Barton", 0.001, 1000.0, d["Q"], key=prefix + "q")
-    e = c1.number_input("E (GPa)", 1.0, 120.0, d["E"], key=prefix + "e")
-    stt = c2.number_input("σt tracción (MPa)", 0.3, 40.0, round(ucs / 10, 1), 0.1, key=prefix + "st")
-    vp = c1.number_input("Vp (m/s; 0 = con Q)", 0.0, 7000.0, 0.0, 50.0, key=prefix + "vp")
-    jsf = 1.0 if rmr > 60 else 0.9 if rmr > 40 else 0.8 if rmr > 20 else 0.7
-    r = Rock(RMR=rmr, GSI=gsi, RQD=rqd, UCS=ucs, rho=rho, Q=q, JSF=jsf, E=e, sigma_t=stt, Vp_user=vp or None)
-    c2.metric("VPP crítica", f"{r.ppv_crit:,.0f} mm/s")
-    return r
+def _rock(m):
+    return Rock(RMR=m["rmr"], GSI=m["gsi"], RQD=m["rqd"], UCS=m["ucs"], rho=m["gamma"], Q=m["q"], JSF=mz.jsf(m), E=m["e"], sigma_t=mz.sigma_t(m), nu=m["nu"], Vp_user=m["vp"] or None)
 
 
-with st.sidebar.expander("Macizo rocoso", expanded=False):
-    rock_mode = st.radio("Modelo del macizo", ROCK_MODES, key="rock_mode",
-                         help="Un solo dominio: todo el diseño usa las mismas propiedades (cuerpos masivos, irregulares "
-                              "o sin datos de las cajas). Por dominios: el mineral, la caja techo y la caja piso tienen "
-                              "propiedades propias y cada método usa la que le corresponde (cuerpos tabulares: vetas, "
-                              "mantos).")
-    multi = rock_mode == ROCK_MODES[1]
+multi = bool(mz.datos()["cajas"])
+rock_mode = ROCK_MODES[int(multi)]
+ore = _rock(mz.actual(0))
+hw_rock, fw_rock = (_rock(mz.actual(1)), _rock(mz.actual(2))) if multi else (None, None)
+rock_where = "Mineral"
+with st.sidebar.expander("Roca en uso", expanded=False):
+    if multi and labor != "Producción":
+        rock_where = mz.elegir_donde(st, "_malla")
+    _que = ("ucs", "gamma", "e", "st", "nu", "vp", "rmr", "gsi", "rqd", "q", "jsf")
     if multi:
-        st.markdown("**Mineral**")
-    c1, c2 = st.columns(2)
-    RMR = mz.campo(c1, "rmr")
-    GSI = mz.campo(c2, "gsi")
-    RQD = mz.campo(c1, "rqd")
-    UCS = mz.campo(c2, "ucs")
-    rho_r = mz.campo(c1, "gamma")
-    Qb = mz.campo(c2, "q")
-    Emod = mz.campo(c1, "e")
-    jsf_auto = 1.0 if RMR > 60 else 0.9 if RMR > 40 else 0.8 if RMR > 20 else 0.7
-    JSF = c2.number_input("JSF", 0.5, 1.0, jsf_auto, 0.05, help="Carpio Tabla 01: 1.0 / 0.9 / 0.8 / 0.7")
-    mz.campo(c1, "st")
-    sig_t = mz.sigma_t()
-    nu = mz.campo(c2, "nu")
-    vp_m = mz.campo(st, "vp")
-    st.caption("Estos datos son los mismos de «Macizo rocoso»: si los cambias aquí, cambian en toda la app.")
-    ore = Rock(RMR=RMR, GSI=GSI, RQD=RQD, UCS=UCS, rho=rho_r, Q=Qb, JSF=JSF, E=Emod, sigma_t=sig_t, nu=nu,
-               Vp_user=vp_m or None)
-    hw_rock = fw_rock = None
-    rock_where = "Mineral"
-    if multi:
-        st.caption(f"VPP crítica del mineral: {ore.ppv_crit:,.0f} mm/s")
-        st.markdown("**Caja techo**")
-        hw_rock = rock_domain_inputs("hw_", dict(RMR=40, GSI=35, RQD=40, UCS=45.0, rho=2.70, Q=0.6, E=20.0))
-        st.markdown("**Caja piso**")
-        fw_rock = rock_domain_inputs("fw_", dict(RMR=55, GSI=50, RQD=65, UCS=80.0, rho=2.70, Q=3.0, E=35.0))
-        if labor != "Producción":
-            rock_where = st.selectbox("La labor se excava en", ["Mineral", "Caja techo", "Caja piso"], key="rock_where",
-                                      help="Avances, chimeneas y piques usan las propiedades del dominio donde se "
-                                           "excavan (p. ej., una rampa o un by-pass en la caja piso).")
-        else:
-            st.caption("Producción: el burden y la carga se diseñan con el mineral; las cajas se usan para la "
-                       "sobrerotura, la dilución y la estabilidad (pilares, techo).")
+        for _i, _n in enumerate(mz.DONDE):
+            st.markdown(f"**{_n}:** {mz.texto(mz.actual(_i), _que)}")
+            st.caption(f"VPP crítica: {(ore, hw_rock, fw_rock)[_i].ppv_crit:,.0f} mm/s")
+        if labor == "Producción":
+            st.caption("El burden y la carga salen del mineral; las cajas se usan para la sobrerotura, la dilución y la estabilidad.")
+        mz.enlace()
+    else:
+        mz.resumen(st, mz.actual(0), _que)
 rock = {"Mineral": ore, "Caja techo": hw_rock, "Caja piso": fw_rock}[rock_where] or ore
 
 with st.sidebar.expander("Iniciación", expanded=False):
@@ -464,7 +429,7 @@ try:
         if labor == "Chimenea":
             pdf_params.append(("Inclinación de la chimenea", f"{vdip}°" + (" (vertical)" if vdip == 90 else "")))
     else:
-        method = st.sidebar.selectbox("Método", PROD_METHODS + [SLOT_METHOD, VEIN_METHOD], key="prod_method")
+        method = st.sidebar.selectbox("Método", METODOS_UI + [SLOT_METHOD, VEIN_METHOD], key="prod_method")
         if method == SLOT_METHOD:
             res, main_exp, used_exps, pdf_params = slot_sidebar()
             key = f"Producción|{method}"
@@ -519,20 +484,30 @@ try:
         else:
             with st.sidebar.expander("Método de explotación", expanded=True):
                 Dd, crit_d = DEFAULTS[method]
+                full = False
+                if method == PROD_METHODS[3]:
+                    full = st.radio("Los taladros paralelos se perforan desde", ["Una galería", "Un corte superior de todo el ancho"], index=int(method == PROD_METHODS[3]), key=f"pd_{method[:6]}_{PROD_METHODS.index(method)}",
+                                    help="Un taladro paralelo empieza dentro de la labor. Desde una galería solo se cubre su propio ancho. Para un tajeo más ancho hay que abrir antes todo su techo "
+                                         "(overcut) o perforar en abanico.").startswith("Un corte")
+                    if method == PROD_METHODS[0] and not full:
+                        Dd = 89
                 criterion = st.selectbox("Criterio de burden", CRITERIA, index=CRITERIA.index(crit_d))
                 po = ProdOptions(method=method, criterion=criterion)
                 c1, c2 = st.columns(2)
                 po.D_mm = c1.number_input("Ø perforación (mm)", 25.0, 250.0, float(Dd), 1.0)
-                geo = {PROD_METHODS[0]: (30.0, 15.0, 30.0), PROD_METHODS[1]: (20.0, 1.5, 15.0),
+                geo = {PROD_METHODS[0]: (30.0, 10.0, 30.0) if full else (20.0, 4.0, 20.0), PROD_METHODS[1]: (20.0, 1.5, 15.0),
                        PROD_METHODS[2]: (20.0, 12.0, 15.0), PROD_METHODS[3]: (20.0, 8.0, 30.0),
                        PROD_METHODS[4]: (20.0, 8.0, 6.0), PROD_METHODS[5]: (4.0, 8.0, 5.0),
                        PROD_METHODS[6]: (15.0, 2.0, 3.0), PROD_METHODS[7]: (4.0, 2.0, 4.0),
-                       PROD_METHODS[8]: (20.0, 15.0, 30.0)}[method]
+                       PROD_METHODS[8]: (20.0, 15.0, 30.0), LARGOS: (20.0, 3.0, 20.0)}[method]
                 lab_len = "Longitud de barreno (m)" if method in (PROD_METHODS[5], PROD_METHODS[7]) else "Largo del tajeo (m)"
                 po.length = c2.number_input(lab_len, 1.0, 300.0, geo[0], 0.5)
                 lab_w = {PROD_METHODS[4]: "Ancho de cámara (m)", PROD_METHODS[5]: "Ancho de cámara (m)"}.get(
                     method, "Potencia / ancho AV (m)")
-                wv = c1.number_input(lab_w, 0.5, 100.0, geo[1], 0.1)
+                if method == LARGOS:
+                    lab_w = "Potencia real de la veta (m)"
+                wv = c1.number_input(lab_w, 0.1 if method == LARGOS else 0.5, 100.0, geo[1], 0.1)
+                aviso_ancho = st.container()
                 if method in (PROD_METHODS[4], PROD_METHODS[5]):
                     po.room = wv
                 po.width = wv
@@ -543,6 +518,43 @@ try:
                 hv = c2.number_input(lab_h, 1.0, 120.0, geo[2], 0.5)
                 po.height = hv
                 po.up_h = hv
+                if method == LARGOS:
+                    st.markdown("**Veta y galería**")
+                    c1, c2 = st.columns(2)
+                    bz = c1.number_input("Buzamiento (°)", 40.0, 90.0, 75.0, 1.0, key="lg_dip")
+                    az = mz.campo(c2, "rumbo_pr", "Azimut de la galería (°)", suf="_lg", help="Hacia donde avanza la explotación, desde la cara libre.")
+                    rv = c1.number_input("Rumbo de la veta (°)", 0.0, 359.9, float(round(az, 1)), 5.0, key=f"lg_rum_{az:.1f}", help="Regla de la mano derecha: mirando hacia el rumbo, la veta buza a tu derecha.")
+                    c2.metric("Buza hacia", f"{(rv + 90) % 360:.0f}°")
+                    po.veta_n = tuple(float(q) for q in frente_ui.frente.Marco(az, "produccion", (1, 2)).normal(bz, (rv + 90) % 360))
+                    dif = abs((rv - az + 90) % 180 - 90)
+                    if dif > 45:
+                        po.transversal = True
+                        po.width = st.number_input("Ancho del tajeo, a lo largo del rumbo (m)", 3.0, 40.0, 10.0, 0.5, key="lg_wt")
+                        po.length = round(wv / math.sin(math.radians(bz)) / max(math.sin(math.radians(dif)), 0.3), 1)
+                        kx = -po.veta_n[2] / po.veta_n[0]
+                        st.info(f"La galería cruza la veta ({dif:.0f}° con el rumbo): tajeo **transversal** de {po.length:.1f} m de caja a caja." + (
+                            f" Los anillos se inclinan {min(math.degrees(math.atan(kx)), 30):.0f}° para seguir los contactos." if kx > 0.02 else ""))
+                        if kx < -0.02:
+                            st.warning(f"En este sentido los contactos se inclinan hacia la cara libre y los anillos quedan verticales. Con el azimut {(az + 180) % 360:.0f}° seguirían los contactos.")
+                        if dif < 75:
+                            st.caption("Los contactos se dibujan perpendiculares a la galería; con este ángulo, en planta son oblicuos.")
+                    elif dif > 2:
+                        st.info(f"La veta se aparta {100 * math.tan(math.radians(dif)):.0f} cm de la galería por cada metro de avance: la app diseña cada anillo por separado.")
+                    if not po.transversal:
+                        wm = st.number_input("Ancho mínimo del tajeo (m)", 0.5, 5.0, 1.0, 0.1, key="lg_min", help="Si la veta es más angosta, el tajeo se abre hasta este ancho y la diferencia cuenta como dilución planeada. "
+                                             "En la mina Pope John, con vetas de 0.2 a 0.5 m, los tajeos quedaron de 2.3 a 2.9 m de ancho real.")
+                        if wm > wv:
+                            po.width, po.veta_m = wm, wv
+                            st.info(f"La veta mide {wv:.2f} m y el tajeo se abre a {wm:.2f} m: cerca de {100 * (1 - wv / wm):.0f} % de dilución planeada, antes de contar la sobrerotura.")
+                    po.desde = st.radio("Se perfora desde", DESDE, key="lg_desde")
+                    po.trazado = st.selectbox("Trazado de los taladros", TRAZADOS, key="lg_tr", help="Automática: compara paralela, mixta y abanico, y elige la que cubre la veta con menos metros perforados.")
+                    c1, c2 = st.columns(2)
+                    lg_s = c1.number_input("Galería superior: distancia al centro de la veta (m)", -15.0, 15.0, 0.0, 0.1, key="lg_ys", help="Medida en el piso de la galería. Positiva a la izquierda, mirando hacia el avance.")
+                    lg_i = c2.number_input("Galería inferior: distancia al centro de la veta (m)", -15.0, 15.0, 0.0, 0.1, key="lg_yi", help="Medida en el techo de la galería.")
+                    po.ce0_key = st.selectbox("Tipo de roca (Tabla 24.4)", list(CE0_TABLE), index=1, key="lg_ce")
+                    po.breakthrough = st.toggle("Taladros pasantes a la galería inferior", True, key="lg_pas") if po.desde == DESDE[0] else True
+                    if not po.breakthrough:
+                        po.toe_gap = st.number_input("Puente sobre la galería inferior (m)", 0.3, 5.0, 1.0, 0.1, key="lg_pu")
                 if method in (PROD_METHODS[0], PROD_METHODS[1]):
                     lab_dip = "Buzamiento de la veta / inclinación de los taladros (°)" if method == PROD_METHODS[1] \
                         else "Inclinación de los taladros paralelos (°)"
@@ -595,22 +607,37 @@ try:
                 with st.sidebar.expander("Ash", expanded=True):
                     po.Kb = st.number_input("Constante Kb", 15.0, 45.0, 30.0, 1.0,
                                             help="Plantilla del curso: 25 (ANFO) y 30 (emulsión).")
-            if method in PROD_METHODS[:4]:
+            if method == LARGOS:
+                with st.sidebar.expander("Galerías y equipo", expanded=False):
+                    def _gal(nm, k, y):
+                        st.markdown(f"**{nm}**")
+                        kd = st.selectbox("Sección", GALLERY_TYPES, key=f"lg_k{k}")
+                        c1, c2 = st.columns(2)
+                        w_, h_ = c1.number_input("Ancho (m)", 2.0, 20.0, 4.0, 0.1, key=f"lg_w{k}"), c2.number_input("Alto (m)", 2.0, 8.0, 4.0, 0.1, key=f"lg_h{k}")
+                        return DrillSetup(kind=kd, width=w_, height=h_, radius=min(1.0, w_ / 2) if kd.startswith("Baúl") else None, top_w=round(0.8 * w_, 2) if kd.startswith("Trap") else None, drift_y=y)
+                    po.drill, po.other = _gal("Galería superior", "s", lg_s), _gal("Galería inferior", "i", lg_i)
+                    st.markdown("**Equipo de perforación**")
+                    c1, c2 = st.columns(2)
+                    po.drill.pivot_h = c1.number_input("Altura del pivote (m)", 0.8, 2.5, 1.4, 0.05, key="lg_ph")
+                    po.drill.car_w = c2.number_input("Carrusel: ancho (m)", 0.3, 4.0, 1.2, 0.05, key="lg_cw", help="Rectángulo que ocupa el carrusel en la sección. Míralo en el catálogo de tu equipo.")
+                    po.drill.car_h = c1.number_input("Carrusel: alto (m)", 0.2, 3.0, 0.8, 0.05, key="lg_ch")
+                    po.Lmax_ft = c2.number_input("Longitud máxima (pies)", 30.0, 200.0, 102.0, 1.0, key="lg_lm")
+                    po.rod_ft = c1.number_input("Barra (pies)", 4.0, 6.0, 5.0, 1.0, key="lg_ba")
+                    if max(po.drill.width, po.other.width) > 6:
+                        z = ev.zona_luz(rock.RMR, max(po.drill.width, po.other.width))
+                        st.caption(f"Con RMR {rock.RMR:.0f}, una luz de {max(po.drill.width, po.other.width):.1f} m es {z} según Pakalnis.")
+            elif method in PROD_METHODS[:4]:
                 with st.sidebar.expander("Labor de perforación y equipo", expanded=False):
                     parallel = method != PROD_METHODS[2]
-                    full = False
-                    if parallel:
-                        full = st.radio("Perforación desde", ["Galería(s) de perforación", "Cámara de ancho completo"],
-                                        index=0 if method == PROD_METHODS[1] else 1,
-                                        help="LBH y VCR suelen perforarse desde un corte superior de ancho completo; las "
-                                             "vetas angostas, desde una galería sobre la veta.") == "Cámara de ancho completo"
                     dk = st.selectbox("Sección de la labor", GALLERY_TYPES, index=0 if not full else 3, disabled=full,
                                       key=f"dk{full}")
                     dpre = st.selectbox("Sección típica", list(PRESETS), index=3 if method == PROD_METHODS[1] else 5,
                                         key=f"dpre{method[:6]}")
                     ddim = PRESETS.get(dpre) or (4.0, 4.0)
                     c1, c2 = st.columns(2)
-                    dw = c1.number_input("Ancho (m)", 2.0, 8.0, float(ddim[0]), 0.1, disabled=full, key=f"dw{dpre}")
+                    dw = c1.number_input("Ancho (m)", 2.0, 8.0, float(ddim[0]), 0.1, key=f"dw{dpre}") if not full else wv + 0.4
+                    if full:
+                        c1.metric("Ancho (m)", f"{dw:.1f}", help="Todo el ancho del tajeo más 0.2 m por lado para el equipo.")
                     dh = c2.number_input("Alto (m)", 2.0, 8.0, float(ddim[1]), 0.1, key=f"dh{dpre}")
                     dr = st.number_input("Radio del baúl (m)", 0.1, dw / 2, min(1.0, dw / 2), 0.05) \
                         if dk.startswith("Baúl") and not full else None
@@ -639,6 +666,27 @@ try:
                     po.drill = DrillSetup(kind=dk if not full else "Rectangular", width=dw, height=dh, radius=dr, top_w=dtw,
                                           pivot_h=ph, pivot_y=py_, car_w=cw, car_h=chh, car_dz=cdz, n_drifts=int(nd),
                                           drift_y=dy_, full_width=full)
+                    if parallel and not full and wv > ancho_paralelo(po.drill):
+                        piso = po.drill.section().floor_width
+                        with aviso_ancho:
+                            st.error(f"El tajeo mide {wv:.1f} m y la galería {piso:.1f} m: en paralelo no se puede cubrir todo el ancho.")
+                            op = ["Solo el ancho de la galería"] if method == PROD_METHODS[3] else ["Abanico desde la misma galería", "Paralelos, solo el ancho de la galería"]
+                            sol = st.radio("Diseñar", op, key=f"pd_sol_{len(op)}")
+                            st.caption("La otra salida es ensanchar la galería o elegir «Un corte superior de todo el ancho»."
+                                       + (" El abanico se dibuja con cajas verticales." if po.dip_deg < 90 and sol.startswith("Aban") else ""))
+                            if sol.startswith("Aban"):
+                                method = po.method = PROD_METHODS[2]
+                                if criterion == DEFAULTS[PROD_METHODS[0]][1]:
+                                    criterion = po.criterion = DEFAULTS[method][1]      # consumo específico, el de los abanicos
+                                    st.caption("Burden por consumo específico, el criterio para abanicos en subniveles.")
+                                po.fan_type, po.down_h, parallel, po.dip_deg = "Descendente", hv, False, 90.0
+                                po.ce0_key = st.selectbox("Tipo de roca (Tabla 24.4)", list(CE0_TABLE), index=1, key="pd_ce0")
+                                po.SB = st.slider("S/B del abanico", 1.3, 2.0, 2.0, 0.05, key="pd_sb")
+                                po.fan_stem = st.selectbox("Retacado de los anillos", FAN_STEMMING, key="pd_ret")
+                    if full:
+                        z = ev.zona_luz(rock.RMR, dw)
+                        (aviso_ancho.info if z == "estable" else aviso_ancho.warning)(f"Antes de perforar hay que abrir un corte superior de {dw:.1f} × {dh:.1f} m en todo el tajeo. Con RMR {rock.RMR:.0f}, esa luz es {z} según Pakalnis"
+                                         + ("." if z == "estable" else ": sostenla o reduce el ancho."))
                     lvl = "inferior" if parallel else {"Ascendente": "superior", "Descendente": "inferior"}.get(
                         po.fan_type, "superior e inferior")
                     st.markdown(f"**Galería del otro nivel ({lvl})**")
@@ -648,7 +696,8 @@ try:
                     if po.other_on:
                         ok_ = st.selectbox("Sección de la galería", GALLERY_TYPES, index=0, key="oth_k")
                         c1, c2 = st.columns(2)
-                        ow = c1.number_input("Ancho (m) ", 2.0, 10.0, 4.0, 0.1, key="oth_w")
+                        ow = c1.number_input("Ancho (m) ", 2.0, 101.0, wv if full else 4.0, 0.1, key=f"oth_w{int(full)}_{wv if full else 0}",
+                                             help="Con corte superior de todo el ancho, abajo también se abre el corte inferior de todo el ancho." if full else None)
                         oh = c2.number_input("Alto (m) ", 2.0, 10.0, 4.0, 0.1, key="oth_h")
                         orr = min(1.0, ow / 2) if ok_.startswith("Baúl") else None
                         otw = round(0.8 * ow, 2) if ok_.startswith("Trap") else None
@@ -657,7 +706,7 @@ try:
                     st.caption("Una sola labor de perforación por nivel; el carrusel gira con el 'dip' de cada taladro.")
             if method == PROD_METHODS[3]:
                 po.slot_on = False          # VCR: la cara libre es el corte inferior (undercut), sin chimenea slot
-            if method in PROD_METHODS[:3]:
+            if method in (*PROD_METHODS[:3], LARGOS):
                 with st.sidebar.expander("Chimenea slot (cara libre inicial)", expanded=False):
                     po.slot_on = st.checkbox("Incluir chimenea slot", True, key=f"so{method[:6]}",
                                              help="En taladros largos la producción arranca hacia una chimenea slot "
@@ -691,7 +740,7 @@ try:
                         st.caption("La chimenea se perfora con la misma inclinación de los taladros paralelos y su ensanche "
                                    "abarca todo el ancho del tajeo; la primera fila de producción sale hacia ella con el "
                                    "burden y espaciamiento de producción.")
-            if method in PROD_METHODS[:8] and multi:
+            if method in (*PROD_METHODS[:8], LARGOS) and multi:
                 rp_m = method in (PROD_METHODS[4], PROD_METHODS[5])
                 with st.sidebar.expander("Sobrerotura y estabilidad por dominios (pilares, techo y piso)" if rp_m else
                                          "Sobrerotura y dilución por dominios (cajas)", expanded=False):
@@ -701,7 +750,7 @@ try:
                     if dmo.on:
                         st.caption(f"Rocas del apartado Macizo rocoso — VPP crítica: mineral {ore.ppv_crit:,.0f}, caja "
                                    f"techo {hw_rock.ppv_crit:,.0f}, caja piso {fw_rock.ppv_crit:,.0f} mm/s")
-                        inclined = method in (PROD_METHODS[0], PROD_METHODS[1]) and po.dip_deg < 90
+                        inclined = method in (PROD_METHODS[0], PROD_METHODS[1]) and po.dip_deg < 90 or method == LARGOS and not po.transversal and bz < 89
                         if rp_m:
                             st.caption("Cámaras y pilares: los pilares son mineral (apartado Macizo rocoso); se evalúan "
                                        "su ancho efectivo y su FS, el techo (abertura de Barton) y el piso.")
@@ -778,20 +827,20 @@ try:
                 po.f = c1.number_input("Factor de fijación f", 0.8, 1.6, fdef, 0.05,
                                        help="Langefors: vertical 1.0; 3:1 0.9; 2:1 0.85. Holmberg: arriba/horizontal 1.45; abajo 1.20")
                 if method != PROD_METHODS[2]:
-                    po.SB = c2.number_input("S/B", 1.0, 2.0, 1.25, 0.05)
+                    po.SB = c2.number_input("S/B", 1.0, 2.0, 1.5 if method == LARGOS else 1.25, 0.05)
                 po.rows_blast = c1.number_input("Filas por voladura", 1, 50, 3)
                 po.col_ratio = c2.number_input("Columna / fondo", 0.3, 1.0, 0.5 if method != PROD_METHODS[2] else 0.6, 0.05)
-                if method in PROD_METHODS[:3]:
+                if method in (*PROD_METHODS[:3], LARGOS):
                     po.full_column = st.checkbox("Carga continua en toda la longitud del taladro", True,
                                                  help="Taladros largos: la columna llega a todo el taladro descontando "
                                                       "el taco de boca y el iniciador va en el fondo. Desmarque para "
                                                       "cargas espaciadas (decks).")
-                if not po.full_column or method not in PROD_METHODS[:3]:
+                if not po.full_column or method not in (*PROD_METHODS[:3], LARGOS):
                     po.q_deck_max = c1.number_input("Carga máx. por sección de taladro (kg)", 20.0, 500.0, 150.0, 10.0)
                 po.k_T = c2.number_input("Factor de retacado", 0.5, 2.0, 1.0, 0.1)
                 po.alpha = c1.number_input("Desviación (m/m)", 0.0, 0.05, 0.01, 0.005)
                 po.e_coll = c2.number_input("Error de emboquille (m)", 0.0, 0.3, 0.05, 0.01)
-                po.staggered = st.checkbox("Malla al tresbolillo", True)
+                po.staggered = st.checkbox("Malla al tresbolillo", True) if method != LARGOS else False
                 pexp = explosive_picker("Explosivo", "ANFO (granel)" if po.D_mm >= 51 else "Emulnor 1000",
                                         '1 1/4" x 12"', f"pe{PROD_METHODS.index(method)}")
             if method in (PROD_METHODS[5], PROD_METHODS[7]) or (method == PROD_METHODS[8] and po.orient_h):
@@ -842,7 +891,9 @@ try:
                                    else f"ciegos (puente {po.toe_gap:.1f} m)")))
             if method == PROD_METHODS[2]:
                 pdf_params.append(("Inclinación del anillo", f"{po.ring_dip:.0f}°"))
-            if method in PROD_METHODS[:3]:
+            if method == LARGOS:
+                pdf_params += [("Trazado", res.p["malla"]), ("Veta (buzamiento · rumbo)", f"{bz:.0f}° · {rv:.0f}°"), ("Azimut de la galería", f"{az:.0f}°"), ("Se perfora desde", po.desde)]
+            if method in (*PROD_METHODS[:3], LARGOS):
                 pdf_params.append(("Chimenea slot", "sí — " + (po.slot.direction if po.slot else "")
                                    if po.slot_on else "no"))
             if method == PROD_METHODS[3]:
@@ -934,7 +985,7 @@ if frontal:
     ss["_fem"] = _fem
 else:                                                            # chimenea, pique, slot y producción: cada una con sus ejes
     ss["_fem_pozo" if _k != "Producción" else "_fem_taj"] = _fem | dict(
-        holes=en.blast_holes(res, "voladura"), clave=_k, marco=labor_ui.marco(res, _k), sc=res.scene3d, vista=res.view2d.get("kind"), rws=main_exp.rws,
+        holes=en.blast_holes(res, "voladura"), todos=res.holes[res.holes.grupo >= 0] if _k == "Producción" else res.holes, clave=_k, marco=labor_ui.marco(res, _k), sc=res.scene3d, vista=res.view2d.get("kind"), rws=main_exp.rws,
         dip=(po.dip_deg, po.dip_side) if _k == "Producción" and res.metodo in PROD_METHODS[:2] else (90.0, 1), avance=res.scene3d.get("advance"))
 for w in dict.fromkeys(res.warnings):
     st.warning(w)
@@ -1094,7 +1145,25 @@ with tabs[1]:
                 st.latex(r"P_{80}=X_{50}\left(\tfrac{\ln 5}{\ln 2}\right)^{1/n}")
             if res.p.get("fan_note"):
                 st.caption(res.p["fan_note"])
-            if labor == "Producción" and ss.get("prod_method") in (PROD_METHODS[0], PROD_METHODS[1], PROD_METHODS[2], PROD_METHODS[4]):
+                st.caption("Contraste en anillos medidos: en Ernest Henry (Ø 102 mm, burden 2.6 m) Kuz-Ram da un P50 de 18 a 22 cm, según la orientación de las juntas, contra 22 medidos, y un P80 de 34 a 42 contra 39. En una mina de oro de Sudáfrica (Ø 76 mm, burden 2 m), "
+                           "18 contra 12 cm y 33 contra 29. No ve los bolones sueltos: allí el mayor fue de 129 cm.")
+            if labor == "Producción" and res.p.get("anillos"):
+                with st.expander("Otra estimación para abanicos (Khodayari y otros, 2026)", expanded=False):
+                    from nucleo.fem import fracturas_rqd
+                    q0 = res.p["anillos"][0]
+                    cs_ = Polygon(q0["seccion"]).area * fp["q"] / max(q0["kg"], 1e-6)
+                    c1, c2 = st.columns(2)
+                    fd_ = c1.number_input("Fracturas por metro", 0.1, 50.0, round(min(float(fracturas_rqd(rock.RQD)), 50.0), 1), 0.1, key=f"kh_fd_{rock.RQD:.0f}", help="Parte de tu RQD.")
+                    is_ = c2.number_input("Esfuerzo in situ en el anillo (MPa)", 0.0, 50.0, 1.0, 0.5, key="kh_is", help="El estudio usó de 1 a 10 MPa; en su mina, 1 a 2.")
+                    pk, fu = ev.khodayari(fp["d_mm"], fp["B"], cs_, main_exp.rho, rock.st, fd_, is_)
+                    if fu:
+                        st.info("No se aplica a este diseño. Fuera del estudio: " + "; ".join(fu) + ".")
+                    else:
+                        cm = st.columns(3)
+                        for z_, a_, b_ in zip(cm, ("P20", "P50", "P80"), pk):
+                            z_.metric(f"{a_} (cm)", f"{b_:.1f}")
+                        st.caption("Regresión de 34 simulaciones calibradas con la mina Ernest Henry, donde el anillo rompe contra roca suelta: en un tajeo abierto debería salir más fino. Error frente a la mina: menos de 10 % en el P80 y hasta 26 % en el P20.")
+            if labor == "Producción" and ss.get("prod_method") in (LARGOS, PROD_METHODS[4]):
                 with st.expander("Comprobar con elementos finitos", expanded=False):
                     from vistas import simulacion
                     simulacion.tajeo(fp, dict(E=rock.E, nu=rock.nu, rho=rock.rho, ucs=rock.UCS, st=rock.st), main_exp.vod, rock.RQD, lambda z: fr.passing_model(cur, z) / 100)
@@ -1214,6 +1283,31 @@ with tabs[2]:
     vec = c2.checkbox("Vectores de salida (con secuencia)", False)
     opn = c3.checkbox("Aberturas del cuele", True)
     st.plotly_chart(viz.view_2d(res, label, ss.seq, vec and ss.seq is not None, opn), width="stretch")
+    if res.p.get("anillos"):
+        A_ = res.p["anillos"]
+        st.subheader("Anillo por anillo", anchor=False)
+        k_ = st.slider("Anillo", 1, len(A_), 1, key=f"lg_ani_{len(A_)}") if len(A_) > 1 else 1
+        q_ = A_[k_ - 1]
+        cm = st.columns(4)
+        cm[0].metric("Trazado", q_["tipo"])
+        cm[1].metric("Taladros", q_["n"])
+        cm[2].metric("Perforación", f"{q_['m']:.0f} m")
+        cm[3].metric("Sección cubierta", f"{100 * q_['cobertura']:.0f} %")
+        st.plotly_chart(viz.anillo(res, k_ - 1), width="stretch")
+        st.markdown("**Por qué este trazado**")
+        st.dataframe([{"Trazado": a, "Resulta": b, "Taladros": c, "Metros por anillo": round(d), "Sección cubierta (%)": round(100 * e), "Taladro más largo (m)": round(f, 1)} for a, b, c, d, e, f in q_["comparacion"]], hide_index=True, width="stretch")
+        st.caption("Se elige el de menos metros entre los que cubren la sección. Se cuenta como cubierta la roca a menos de 0.56 espaciamientos de un taladro: es el alcance con el traslape máximo de grietas que acepta Aegis (Nong y otros, 2025).")
+        if (mj := res.p.get("mejora")):
+            gal_ = "superior" if mj["superior"] else "inferior"
+            st.info(f"**Mueve la galería {gal_}** a {mj['offset']:+.1f} m del centro de la veta (hoy {mj['actual']:+.1f} m) y todo el anillo se perfora en paralelo: {mj['n']} taladros y {mj['metros']:.0f} m, contra {mj['n_hoy']} taladros y {mj['hoy']:.0f} m. "
+                    "El pivote queda sobre la prolongación de la veta.")
+        rt, (iz, de) = res.p["rotura"], q_["socava"]
+        cm = st.columns(3)
+        cm[0].metric("Traslape de grietas en el fondo", f"{100 * rt['traslape']:.0f} %", help=f"2r/S − 1, con r = {rt['r']:.2f} m de rotura por taladro y S = {rt['S']:.2f} m. Aegis recomienda de 2 a 12 %. Negativo: las grietas de dos taladros vecinos no se juntan y puede quedar roca gruesa entre ellos.")
+        cm[1].metric("Socavación de la caja techo", f"{iz if res.p['techo_izq'] else de:.1f} m", help="Lo que la galería inferior pasa del contacto. Fue lo que más pesó en la dilución de vetas angostas de la mina Pope John (Ricketts y otros, 2021).")
+        cm[2].metric("Socavación de la caja piso", f"{de if res.p['techo_izq'] else iz:.1f} m")
+        if rt["traslape"] < 0:
+            st.caption(f"Con tu K y α cada taladro rompe {rt['r']:.2f} m. Si están calibrados, espera material grueso entre los fondos: baja el espaciamiento o sube el diámetro. Si no lo están, toma el dato como un indicio.")
     fsl = viz.slot_plan(res)
     if fsl is not None:
         st.plotly_chart(fsl, width="stretch")
@@ -1433,7 +1527,7 @@ with tabs[5]:
                                   help="PPV = K·(D/√Q)^(−α). Plantilla del curso (Ejemplo 3): K = 420.14, α = 2.081.")
             ad_ = c2.number_input("α (Devine)", 0.5, 3.5, 2.081, 0.01, key="adev")
             ppv_c = c3.number_input("VPP crítica (mm/s)", 10.0, 20000.0, float(round(rock.ppv_crit, 0)), 10.0,
-                                    help="σt·Vp/E con los datos del macizo (barra lateral).")
+                                    help="σt·Vp/E con los datos de Macizo rocoso.")
             Qd = float(per_delay.max())
             Ddam = math.sqrt(Qd) * (Kd_ / ppv_c) ** (1 / ad_)
             st.write(f"Con Q = {Qd:.1f} kg por retardo, la PPV supera la VPP crítica ({ppv_c:,.0f} mm/s) hasta "

@@ -12,7 +12,9 @@ def _abrir():
         return
     try:
         proyecto.abrir(f.getvalue().decode("utf-8-sig"))
-        ss.aviso = (True, "Proyecto abierto.")
+        ss.aviso = (True, "Proyecto abierto." + (" Es de una versión anterior y su diseño de superficie usaba otra roca: la guardé en «Macizo rocoso» como roca propia de superficie. "
+                                                  "Si es la misma de la labor, apágala ahí." if ss.pop("_roca_aparte", None) else "") + (
+            " Tu malla de taladros largos usa ahora el método que reúne paralelos y abanico: revisa la veta y las galerías." if ss.pop("_largos_unidos", None) else ""))
     except (ValueError, KeyError, TypeError, AttributeError, UnicodeDecodeError) as e:
         ss.aviso = (False, str(e) if "proyecto" in str(e) else "No se pudo abrir: el archivo está incompleto o no es un proyecto.")
     ss.abrir_v = ss.get("abrir_v", 0) + 1
@@ -27,7 +29,7 @@ if "aviso" in ss:
 m, M, F, fam = macizo.datos(), ss.get("malla"), estructuras.fallas(), estructuras.familias()
 st.subheader("Subterránea", anchor=False)
 PASOS = [
-    ("macizo", "1. Macizo rocoso", f"RMR {m['rmr']} · Q {m['q']:.2f} · σci {m['ucs']:.0f} MPa" + ("" if macizo.definido() else " (valores iniciales)")),
+    ("macizo", "1. Macizo rocoso", f"RMR {m['rmr']} · Q {m['q']:.2f} · σci {m['ucs']:.0f} MPa" + ("" if macizo.definido() else " (valores iniciales)") + (" · cajas distintas" if m["cajas"] else "") + (" · superficie en otra roca" if m["su_propia"] else "")),
     ("disc", "2. Discontinuidades y fallas", f"{len(F)} falla(s) · {len(fam)} familia(s)" + (" de ejemplo" if fam and ss.get("fam_ejemplo") else "")),
     ("malla", "3. Malla y voladura", f"{M['ancho']:.2f} × {M['alto']:.2f} m · {M['taladros']} taladros · {M['kg']:.1f} kg · avance {M['avance']:.2f} m"
      if M else "Avance, chimenea, pique y producción"),
@@ -41,7 +43,7 @@ for k, t, d in PASOS:
 st.subheader("Superficie", anchor=False)
 with st.container(border=True):
     st.page_link(P["superficie"], label="**Voladura de superficie**", width="stretch")
-    st.caption("Tajo, cantera, trinchera, zanja, rampa y más. Usa su propio macizo; puedes copiarle el de aquí en «Macizo rocoso».")
+    st.caption("Tajo, cantera, trinchera, zanja, rampa y más. Lee su roca de «Macizo rocoso»; si el tajo está en otra roca, actívala ahí.")
 
 for k, t, d in (("vibsup", "Vibraciones de superficie", "Puntos a proteger, ley del sitio, onda elemental, retardos y onda aérea"),
                 ("taludes", "Sostenimiento de taludes", "Planos, cuñas, rotura circular, SMR, anclajes y bermas; recibe el daño de la voladura")):

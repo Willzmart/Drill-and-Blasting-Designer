@@ -12,7 +12,7 @@ Necesita ese servidor encendido; no funciona sin conexión.
 
 ## Orden de trabajo
 
-1. **Macizo rocoso**: se escribe una vez y lo usan la malla, las vibraciones y el sostenimiento.
+1. **Macizo rocoso**: el único lugar donde se escribe la roca. La leen la voladura subterránea y de superficie, las vibraciones, el sostenimiento, los taludes y los elementos finitos.
 2. **Discontinuidades y fallas**: mapeo tipo Dips, familias, cuñas y fallas con su posición en el frente.
 3. **Malla y voladura**: avance, chimenea, pique y producción. Pestañas de estructuras (*Daño y sostenimiento* solo en avance):
    - *Fallas en el frente*: taladros que cruzan cada falla, ajuste de carga, posición del cuele y energía que pasa.
@@ -23,7 +23,7 @@ Necesita ese servidor encendido; no funciona sin conexión.
 4. **Diseño de la labor**: recibe la sección excavada y la zona dañada.
    **Tajeo y labores (3D)**: dibuja el tajeo con sus galerías, by-pass y crucero, los corta con las familias y fallas registradas, busca las cuñas de cada
    superficie y propone pernos, cables, malla, shotcrete y cimbras. El patrón se edita y el FS se recalcula. Descarga un reporte.
-5. **Superficie**: conserva su propio macizo; se le copian datos desde «Macizo rocoso» con un botón.
+5. **Superficie**: lee la misma roca. Si el tajo está en otra, se activa «El tajo o la cantera está en otra roca» en «Macizo rocoso».
 6. **Vibraciones de superficie**: puntos a proteger con su norma, ley del sitio, onda elemental y búsqueda de retardos, onda aérea y daño al talud.
 7. **Sostenimiento de taludes**: planos, cuñas, vuelco (solo si es posible), rotura circular, SMR, anclajes, shotcrete, bermas y reporte.
    Recibe de la voladura la profundidad de roca dañada y el método de excavación.
@@ -37,7 +37,7 @@ El proyecto completo se guarda y se abre como un solo JSON desde Inicio. La mall
 
 ## Vistas 3D
 
-- **Superficie**: banco con cargas (Diseño), fallas y familias (Macizo), secuencia animada (Salida), energía y daño en volumen (Análisis),
+- **Superficie**: banco con cargas (Diseño), fallas y familias (Estructuras), secuencia animada (Salida), energía y daño en volumen (Análisis),
   bolo y corte de roca ornamental. Cada una se alterna con su vista 2D.
 - **Malla subterránea**: vista general con fallas, fallas en el frente, daño y rotura a lo largo del disparo.
 - **Sostenimiento**: labor, pernos, cimbras, arcos, madera, puntales, shotcrete, tajeo de Mathews, cables, intersección, cargas y eyección.
@@ -314,6 +314,49 @@ En el pique se supusieron las densidades de carga y las propiedades del granito,
 Por eso los métodos por cráter usan el 70 % de la tracción de laboratorio y los demás, el 100 %. La chimenea VCR de ejemplo ya no depende de la malla: 96 a 97 % de roca arrancada con elementos de 9 a 15 cm; antes, de 1 a 92 %.
 
 También son nuevos el cálculo de E_t y Δo desde un ensayo de cráter propio, la alerta de confinamiento en vetas (An y otros, 2018; modelo numérico, taladro de 45 mm, escalado con la raíz de la carga por metro, lo que es un criterio propio) y el retardo mínimo entre rebanadas.
+
+## Un solo macizo rocoso (versión 22)
+
+- Hasta la versión 21 la voladura de superficie guardaba su propia copia de la roca y la malla subterránea repetía los campos en su barra lateral. Era posible diseñar cada parte con una roca distinta sin notarlo.
+- «Macizo rocoso» reúne ahora la roca de la labor, las dos cajas (si son distintas del mineral), la roca de superficie (si es otra), la ubicación de la labor y las constantes de daño. Los demás módulos la muestran sin poder cambiarla.
+- La roca donde se excava la labor (mineral, caja techo o caja piso) vale para la malla, los elementos finitos y el sostenimiento. En el tajeo, cada caja se revisa con su propia roca en el gráfico de estabilidad.
+- En su módulo quedan las familias y fallas del banco, la volabilidad de Lilly, la profundidad, K y el rumbo, porque dependen del sitio. Profundidad, K, rumbo y la ley de daño son un mismo dato en toda la app.
+- Los proyectos y diseños anteriores abren con su roca. Si la de superficie era distinta, queda como roca propia de superficie y la app lo avisa.
+
+## Taladros largos: una sola malla (versión 24)
+
+- Los tres métodos de taladros largos (gran diámetro, vetas angostas y abanico) son ahora uno. En cada anillo se corta la veta con el plano perpendicular a la galería, con su potencia, buzamiento y rumbo.
+- Primero se trazan taladros paralelos a las cajas desde donde el carrusel cabe en la galería. Si no cubren la veta, se completan con abanico (mixta) o se reemplazan. Se elige la malla con menos metros entre las que cubren al menos 93 % de la sección. Se cuenta como cubierta la roca a menos de 0.56 espaciamientos de un taladro (0.65 hasta la versión 24). El 93 % es criterio propio.
+- Se perfora desde la galería superior, la inferior o las dos, y cada una puede estar corrida respecto a la veta. Fuera de la veta el taladro no lleva carga.
+- Si el rumbo de la veta y el azimut de la galería difieren, cada anillo se diseña aparte. Con más de 45° el tajeo pasa a transversal y los anillos se inclinan hasta 30° para seguir los contactos.
+- La cámara slot no pasa del ancho de la galería: los primeros anillos abren el resto. Ese confinamiento se avisa, no se calcula.
+- El burden inicial sale del consumo específico de López Jimeno para subniveles. El corte superior de todo el ancho queda en VCR; con galerías de hasta 20 m también se puede representar aquí.
+
+## Simulación de toda la malla (versión 24)
+
+- Producción, chimeneas, piques y taludes se pueden simular enteros, con elementos más grandes, o por partes con más detalle. Los frentes ya se simulaban enteros. La vista «Toda la malla (3D)» muestra el hueco salida por salida. Los taladros de más de 9 m en banqueos se siguen viendo como rebanada.
+- Error corregido: si los retardos se encadenaban a menos de la ventana de cálculo, toda la voladura se resolvía como una salida y la roca rota quedaba en su sitio hasta el final. En un tajeo de 16 anillos arrancaba 24 %; resuelto por tandas, 83 a 88 %.
+- Efecto del tamaño de elemento: en tajeo, 83 % con 2.5 elementos por burden y 84 % con 4. En un banco de 12 m, 67 % con 0.78 m y 70 % con 0.50 m.
+- Los esfuerzos in situ quedan apagados al simular varias filas de un tajeo: el modelo libera de golpe la tensión de las cajas y exagera su rotura (de 0.3 a más de 2 m). No está resuelto para varias filas; con una sola fila sí coincide con lo publicado (ver versión 25).
+- No hay mediciones de un tajeo completo para contrastar estos resultados.
+
+## Siete papers de taladros largos (versión 25)
+
+| Paper | Qué se comparó o tomó | Resultado |
+|---|---|---|
+| Nong y otros (2025), Aegis | Radio de rotura por Holmberg–Persson hasta 4 veces la VPP crítica, con los datos de la mina | Ø 76 mm: 0.81 m contra 0.95. Ø 89 mm: 1.05 contra 1.02 |
+| Nong y otros (2025) | Alcance de un taladro para contar roca cubierta: traslape de 2 a 12 % | 0.56·S en vez de 0.65·S |
+| Khodayari y otros (2026), Ernest Henry | Kuz-Ram en un anillo de Ø 102 mm, según la orientación de las juntas | P50 de 18 a 22 cm contra 22 medidos; P80 de 34 a 42 contra 39 |
+| Nong y otros (2025) | Kuz-Ram en Ø 76 mm, burden de 2 m (largo y carga del taladro supuestos) | P50 de 18 cm contra 12; P80 de 33 contra 29 |
+| Khodayari y otros (2026) | Regresión propia para abanicos | En la pestaña de fragmentación, solo dentro de su rango (Ø 89 a 114 mm, burden de 2.2 a 3 m) |
+| Vishwakarma y otros, Rampura Agucha | Tres taladros de 102 mm simulados con burden de 2 a 6.6 m | VPP a 5.5 m: 1.7 a 1.9 m/s contra 2.7 de su ley, que usa 203 kg por retardo; con los 149 kg de los tres taladros su ley da 2.2. Volumen máximo: su modelo a 4.1 m; el de la app a 4.6 m con elementos de 30 cm y sin máximo hasta 6.1 m con 20 cm |
+| Hong y otros (2023), Kaiyang | Contorno de una labor de 4.2 × 3.5 m con esfuerzo horizontal de 20 a 40 MPa | Hastial +25 % (allí +22 a 24 %); techo −36 % (allí −21 a −31 %). Con esfuerzo igual en todas las direcciones su modelo sube hasta 30 MPa y luego baja; el de la app baja desde el inicio |
+| Ricketts y otros (2021), Pope John | Dilución en vetas de 0.2 a 0.5 m | Ancho mínimo del tajeo, dilución planeada y socavación de cada caja. Sus coeficientes no se usan: 8 tajeos y significancia de 0.22 |
+| Ramanathan, vetas de 45 a 60° | Altura, burden, tiempos y ancho de galería | Filas en «Contraste». Pide galerías de 6.4 a 7.5 m; con la geometría de la app bastan 3.8 a 6.8 m centradas, o 3 m si se corre la galería sobre la prolongación de la veta |
+| Perry y otros, Musselwhite | Tajeos transversales | Aviso de taladros casi horizontales arriba del anillo |
+
+- No uses el simulador para estirar el burden: con elementos finos no ve la caída de volumen que otros modelos ponen después de 40 diámetros.
+- Ramanathan y Khodayari son modelos, no mediciones. Perry y Ricketts dan resultados de una sola mina cada uno.
 
 ## Límites
 

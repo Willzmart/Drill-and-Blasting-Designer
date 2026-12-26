@@ -2,7 +2,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from comun.macizo import o_ejemplo
+from comun.macizo import fijo, o_ejemplo
 from calculos import cargas as c
 from calculos import mathews as mt
 from calculos import dibujo3d
@@ -16,9 +16,9 @@ def render():
     st.title("Estabilidad de tajeos (Mathews)")
     st.subheader("1 · Macizo rocoso")
     cc = st.columns(4)
-    rqd = cc[0].number_input("RQD (%)", 0.0, 100.0, o_ejemplo("rqd", 85.0))
-    jn = cc[1].number_input("Jn", 0.5, 20.0, 3.0, 0.5)
-    jr = cc[2].number_input("Jr", 0.5, 4.0, 3.0, 0.5)
+    rqd = cc[0].number_input("RQD (%)", 0.0, 100.0, o_ejemplo("rqd", 85.0), disabled=fijo())
+    jn = cc[1].number_input("Jn", 0.5, 20.0, o_ejemplo("jn", 3.0), 0.5, disabled=fijo())
+    jr = cc[2].number_input("Jr", 0.5, 4.0, o_ejemplo("jr", 3.0), 0.5, disabled=fijo())
     ja = cc[3].number_input("Ja", 0.75, 20.0, 1.0, 0.25)
     q = mt.qc(rqd, jn, jr, ja)
 
@@ -29,10 +29,10 @@ def render():
     alto = cc[2].number_input("Altura (m)", 1.0, 300.0, 75.0)
     buz = cc[3].number_input("Buzamiento de la veta (°)", 45.0, 90.0, 80.0)
     cc = st.columns(4)
-    z = cc[0].number_input("Profundidad (m)", 10.0, 3000.0, o_ejemplo("prof", 1000.0), 10.0)
-    gamma = cc[1].number_input("γ (t/m³)", 1.5, 5.0, o_ejemplo("gamma", 2.75), 0.05)
-    k = cc[2].number_input("K", 0.1, 5.0, o_ejemplo("k", 1.4), 0.1)
-    sc = cc[3].number_input("σc roca intacta (MPa)", 1.0, 400.0, o_ejemplo("ucs", 120.0))
+    z = cc[0].number_input("Profundidad (m)", 10.0, 5000.0, o_ejemplo("prof", 1000.0), 10.0, disabled=fijo())
+    gamma = cc[1].number_input("γ (t/m³)", 1.5, 5.0, o_ejemplo("gamma", 2.75), 0.05, disabled=fijo())
+    k = cc[2].number_input("K", 0.1, 5.0, o_ejemplo("k", 1.4), 0.1, disabled=fijo())
+    sc = cc[3].number_input("σc roca intacta (MPa)", 1.0, 400.0, o_ejemplo("ucs", 120.0), disabled=fijo())
     sv = c.tension_vertical(gamma, z)
     metric_row([("Qc", f"{q:.2f}"), ("σv (MPa)", f"{sv:.1f}"), ("σh (MPa)", f"{k * sv:.1f}")])
 

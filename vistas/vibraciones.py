@@ -3,7 +3,7 @@ import streamlit as st
 
 from calculos import vibraciones as v
 from comun import macizo
-from comun.macizo import o_ejemplo
+from comun.macizo import fijo, o_ejemplo
 from comun.memoria import tabla
 from nucleo import dano
 from nucleo import evidencia as ev
@@ -25,11 +25,11 @@ def render():
             g = cc[1].number_input("γ (kN/m³)", 15.0, 40.0, 26.46, 0.01)
             sci = v.sigma_ci_schmidt(ir, g)
         else:
-            sci = cc[0].number_input("σci (MPa)", 1.0, 400.0, o_ejemplo("ucs", 143.0))
+            sci = cc[0].number_input("σci (MPa)", 1.0, 400.0, o_ejemplo("ucs", 143.0), disabled=fijo())
         cc = st.columns(3)
-        rmr = cc[0].number_input("RMR", 0, 100, o_ejemplo("rmr", 40))
-        q_txt = cc[1].text_input("Q (vacío = desde RMR)", f"{macizo.datos()['q']:.3f}" if macizo.definido() else "")
-        gsi_txt = cc[2].text_input("GSI (vacío = RMR − 5)", str(macizo.datos()["gsi"]) if macizo.definido() else "")
+        rmr = cc[0].number_input("RMR", 0, 100, o_ejemplo("rmr", 40), disabled=fijo())
+        q_txt = cc[1].text_input("Q (vacío = desde RMR)", f"{macizo.actual()['q']:.3f}" if macizo.definido() else "", disabled=fijo())
+        gsi_txt = cc[2].text_input("GSI (vacío = RMR − 5)", str(macizo.actual()["gsi"]) if macizo.definido() else "", disabled=fijo())
         dd = st.slider("Factor de daño D", 0.0, 1.0, 0.0, 0.1)
         try:
             q = float(q_txt) if q_txt.strip() else None

@@ -2,7 +2,7 @@ import numpy as np
 import plotly.graph_objects as go
 import streamlit as st
 
-from comun.macizo import datos, definido
+from comun.macizo import fijo, o_ejemplo
 from nucleo import evidencia as ev
 from vistas.dibujo import metric_row
 
@@ -13,7 +13,7 @@ def render():
     st.caption("Curva de luz para labores con ingreso de personal, ampliada con minas de RMR menor de 45. " + ev.FUENTES["pakalnis"] + ".")
     M = ss.get("malla") or {}
     c = st.columns(2)
-    rmr0 = c[0].number_input("RMR (1976)", 10, 95, int(min(max(datos()["rmr"], 10), 95)) if definido() else 40)
+    rmr0 = c[0].number_input("RMR (1976)", 10, 95, min(max(o_ejemplo("rmr", 40), 10), 95), disabled=fijo())
     b = c[1].number_input("Luz (m)", 1.0, 40.0, float(min(max(M.get("ancho", 5.0), 1.0), 40.0)), 0.1,
                           help="Diámetro del mayor círculo que cabe en planta entre paredes o pilares. En una intersección es mayor que el ancho de la labor.")
     plano = st.checkbox("Hay juntas casi horizontales en la corona (−10 puntos de RMR)", help="Los autores están revisando si esta corrección vale en roca muy fracturada.")

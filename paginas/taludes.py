@@ -4,7 +4,7 @@ import math
 import pandas as pd
 import streamlit as st
 
-from comun import sup
+from comun import macizo, sup
 from superficie import diseno as D
 from superficie import graficos_vt as G
 from superficie import motor as M
@@ -33,25 +33,22 @@ with st.container(border=True):
     campo(c[2], "az", "Azimut hacia donde mira el talud (°)")
     bancos = None
     if esc == "Banco":
-        c = st.columns(3)
+        c = st.columns(2)
         campo(c[0], "Ht", "Altura del talud (m)")
         campo(c[1], "tal", "Ángulo del talud (°)")
         H, tal = float(S["Ht"]), float(S["tal"])
-        campo(c[2], "sg", "Densidad (t/m³)")
     elif esc == "Interrampa":
-        c = st.columns(5)
+        c = st.columns(4)
         hb = c[0].number_input("Altura de banco (m)", 2., 60., float(S["H"]), .5)
         cb = c[1].number_input("Ángulo de cara (°)", 30., 89., float(S["tal"]), 1.)
         bb = c[2].number_input("Berma (m)", .5, 60., float(round(T.berma(hb), 1)), .5)
         nb = int(c[3].number_input("Bancos", 2, 30, 4))
-        campo(c[4], "sg", "Densidad (t/m³)")
         H, tal, bancos = nb * hb, T.angulo_interrampa(hb, cb, bb, nb), (nb, hb, bb, cb)
         st.caption(f"Altura {fx(H, 0)} m y {fx(tal)}° de pie a cresta. El cálculo usa el talud medio; las cuñas de cada banco se revisan con la escala Banco.")
     else:
-        c = st.columns(3)
+        c = st.columns(2)
         H = c[0].number_input("Altura global (m)", 20., 1500., 120., 5.)
         tal = c[1].number_input("Ángulo global (°)", 20., 80., 45., 1.)
-        campo(c[2], "sg", "Densidad (t/m³)")
     c = st.columns(3)
     agua = c[0].slider("Agua en las discontinuidades (%)", 0, 100, 25, 5, help="0: seco. 100: grietas llenas hasta la coronación.") / 100
     kh = c[1].number_input("Coeficiente sísmico horizontal", 0., .5, 0., .01, help="Con un valor mayor que 0 se compara contra el FS dinámico.")
@@ -59,6 +56,7 @@ with st.container(border=True):
     fe, fd = T.CRITERIO[esc][conse]
     meta = (fd or 1.0) if kh > 0 else fe
     FSo = st.number_input("FS objetivo", 1., 3., float(meta), .05, help="Propuesta: valores típicos de Wesseloo y Read (2009), extremo alto del rango. Súbelo si el talud es permanente o hay infraestructura.")
+    sup.roca(st, ("ucs", "gamma", "rmr", "gsi", "mi"))
 g = S["sg"] * 9.81
 
 P = [p.con(c=p.c or 0) for p in D.planos_talud(S, R)]
@@ -73,7 +71,7 @@ with st.expander("Resistencia de juntas y estructuras", expanded=not P):
     if P:
         st.dataframe(pd.DataFrame([{"Estructura": p.n, "Buz./Dir.": f"{p.d:.0f}/{p.a:03.0f}", "φ (°)": p.phi, "c (kPa)": p.c} for p in P]), hide_index=True, width="stretch")
     else:
-        st.info("Todavía no hay familias ni fallas. Regístralas en Macizo, dentro de «Voladura de superficie». Se forma una familia con al menos 3 datos parecidos.")
+        st.info("Todavía no hay familias ni fallas. Regístralas en Estructuras, dentro de «Voladura de superficie». Se forma una familia con al menos 3 datos parecidos.")
     st.page_link(ss._pags["superficie"], label="Registrar discontinuidades", icon=":material/add_circle:")
 Mx = T.mecanismos(P, S["az"], tal, H, g, agua, grieta, kh, FSo, 10., Lm)
 num = [m for m in Mx if m.tipo != "Vuelco"]
@@ -91,16 +89,14 @@ with t2:
     m0 = st.radio("Resistencia del macizo", ["Hoek–Brown (GSI)", "c y φ conocidos"], horizontal=True)
     c = st.columns(4)
     if m0.startswith("Hoek"):
-        campo(c[0], "ucs", "σci (MPa)")
-        campo(c[1], "gsi", "GSI", placeholder="Usa 50")
-        mi = c[2].number_input("mi de la roca intacta", 1., 40., 15., 1., help="Orientativo: lutita 6, caliza 10, andesita 25, granito 32.")
-        Dd = c[3].number_input("Factor de daño D", 0., 1., .7 if esc == "Banco" else 1., .05, help="Hoek 2002 sugiere 0.7 con buena voladura controlada y 1.0 con voladura de producción.")
+        mi = macizo.superficie()["mi"]
+        Dd = c[0].number_input("Factor de daño D", 0., 1., .7 if esc == "Banco" else 1., .05, help="Hoek 2002 sugiere 0.7 con buena voladura controlada y 1.0 con voladura de producción.")
         gsi = S["gsi"] or 50
         hb_ = T.hoek_brown(S["ucs"], gsi, mi, Dd, g, H)
         co, ph = hb_.c, hb_.phi
         if S["gsi"] is None:
-            st.warning("No hay GSI: se usa 50 como ejemplo. Escribe el tuyo antes de usar este resultado.")
-        st.caption(f"Equivalente para {fx(H, 0)} m: c = {fx(co, 0)} kPa, φ = {fx(ph)}° (σ3max {fx(hb_.s3, 2)} MPa).")
+            st.warning("No hay GSI: se usa 50 como ejemplo. Escribe el tuyo en Macizo rocoso antes de usar este resultado.")
+        st.caption(f"σci {fx(S['ucs'], 0)} MPa, GSI {fx(gsi, 0)} y mi {fx(mi, 0)}. Equivalente para {fx(H, 0)} m: c = {fx(co, 0)} kPa, φ = {fx(ph)}° (σ3max {fx(hb_.s3, 2)} MPa).")
     else:
         co = c[0].number_input("c del macizo (kPa)", 0., 20000., 50., 5.)
         ph = c[1].number_input("φ del macizo (°)", 1., 65., 32., 1.)
@@ -133,11 +129,11 @@ with t1:
 # ================================================================ SMR
 with t3:
     c = st.columns(2)
-    campo(c[0], "rmr", "RMR básico (sin ajuste por orientación)", placeholder="Escríbelo")
+    c[0].metric("RMR", "—" if S["rmr"] is None else fx(S["rmr"], 0), help="Viene de Macizo rocoso. Debe ser el RMR básico, sin ajuste por orientación: el SMR lo ajusta aquí.")
     i4 = 0 if R.ok and not R.aux and R.pc else 1 if R.ok and not R.aux and R.buf else 2
     k4 = c[1].selectbox("Método de excavación", list(T.F4), index=i4, help="Parte del diseño de voladura actual: precorte, buffer o producción.")
     if S["rmr"] is None:
-        st.info("Escribe el RMR básico para calcular el SMR.")
+        st.info("Escribe el RMR básico en Macizo rocoso para calcular el SMR.")
         SM = []
     elif not P:
         v = S["rmr"] + T.F4[k4]

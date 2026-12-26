@@ -3,7 +3,7 @@ import streamlit as st
 
 from calculos import cargas as c
 from calculos import pernos as p
-from comun.macizo import datos, definido
+from comun.macizo import fijo, o_ejemplo
 from nucleo import evidencia as ev
 from calculos.dibujo import Sostenimiento
 from vistas import dibujo
@@ -72,7 +72,7 @@ def render():
         with st.expander("Adherencia medida en ensayos de arranque", expanded=True):
             ca = st.columns(2)
             ta = ca[0].selectbox("Perno ensayado", ev.TIPOS_ADH, index=1)
-            ra = ca[1].number_input("RMR de la roca", 5, 100, int(datos()["rmr"]) if definido() else 45)
+            ra = ca[1].number_input("RMR de la roca", 5, 100, o_ejemplo("rmr", 45), disabled=fijo())
             la = ca[0].number_input("Longitud anclada fuera de la zona suelta (m)", 0.1, 6.0, 1.5, 0.1)
             gi = ca[1].selectbox("Giro del perno al instalarlo", list(ev.GIRO))
             tm, nota = ev.adherencia(ta, ra)

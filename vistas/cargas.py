@@ -1,7 +1,7 @@
 import pandas as pd
 import streamlit as st
 
-from comun.macizo import o_ejemplo
+from comun.macizo import fijo, o_ejemplo
 from calculos import cargas as c
 from calculos import pernos as p
 from calculos import dibujo3d
@@ -18,15 +18,15 @@ def render():
     # ---------------------------------------------- Tensiones
     with t1:
         col1, col2 = st.columns(2)
-        z = col1.number_input("Profundidad Z (m)", 1.0, 5000.0, o_ejemplo("prof", 1000.0), 50.0)
-        gamma = col2.number_input("Peso específico γ (t/m³)", 1.5, 5.0, 2.7, 0.05)
+        z = col1.number_input("Profundidad Z (m)", 1.0, 5000.0, o_ejemplo("prof", 1000.0), 50.0, disabled=fijo())
+        gamma = col2.number_input("Peso específico γ (t/m³)", 1.5, 5.0, o_ejemplo("gamma", 2.7), 0.05, disabled=fijo())
         metodo_k = st.selectbox("¿Cómo obtengo K = σh/σv?", [
             "Valor conocido", "Poisson: K = ν/(1-ν)", "Sheorey (1994)",
             "Detonación de taladros (Berrocal)"])
 
         sv = c.tension_vertical(gamma, z)
         if metodo_k == "Valor conocido":
-            k = num("K", o_ejemplo("k", 1.5), min_value=0.05, max_value=5.0, step=0.1)
+            k = num("K", o_ejemplo("k", 1.5), min_value=0.05, max_value=5.0, step=0.1, disabled=fijo())
         elif metodo_k.startswith("Poisson"):
             nu = num("Relación de Poisson ν", 0.25, min_value=0.01, max_value=0.49, step=0.01)
             k = c.k_poisson(nu)
@@ -47,7 +47,7 @@ def render():
         st.info(f"σ1 = {s1:.2f} MPa ({direc}) · σ2 = {s2:.2f} MPa")
 
         st.subheader("Problemas por tensiones (Barton et al., 1974)")
-        sci = st.number_input("Resistencia a compresión de roca intacta σci (MPa)", 1.0, 400.0, 170.0)
+        sci = st.number_input("Resistencia a compresión de roca intacta σci (MPa)", 1.0, 400.0, o_ejemplo("ucs", 170.0), disabled=fijo())
         r, clase, desc = c.clase_tensiones(sci, s1)
         (st.error if clase in "DE" else st.warning if clase == "C" else st.success)(
             f"σci/σ1 = {r:.2f} → Clase {clase}: {desc}")
@@ -61,15 +61,15 @@ def render():
     with t2:
         col1, col2, col3 = st.columns(3)
         ancho = col1.number_input("Ancho de la labor (m)", 1.0, 30.0, 4.0, 0.5)
-        gamma2 = col2.number_input("γ (t/m³) ", 1.5, 5.0, o_ejemplo("gamma", 2.7), 0.05)
+        gamma2 = col2.number_input("γ (t/m³) ", 1.5, 5.0, o_ejemplo("gamma", 2.7), 0.05, disabled=fijo())
         esp = col3.number_input("Espaciamiento del soporte a (m)", 0.3, 5.0, 1.0, 0.1)
 
         entrada = st.radio("Dato geomecánico disponible", ["RMR", "Q", "Ambos"], horizontal=True)
         rmr = q = None
         if entrada in ("RMR", "Ambos"):
-            rmr = st.slider("RMR", 0, 100, o_ejemplo("rmr", 49))
+            rmr = st.slider("RMR", 0, 100, o_ejemplo("rmr", 49), disabled=fijo())
         if entrada in ("Q", "Ambos"):
-            q = st.number_input("Q de Barton", 0.001, 1000.0, o_ejemplo("q", 1.75), format="%.3f")
+            q = st.number_input("Q de Barton", 0.001, 1000.0, o_ejemplo("q", 1.75), format="%.3f", disabled=fijo())
         if q is None:
             q = c.q_desde_rmr(rmr)
             st.caption(f"Q estimado desde RMR: e^((RMR-44)/9) = {q:.2f}")
@@ -123,8 +123,8 @@ def render():
         if s2m > s1m:
             st.warning("σ2 es mayor que σ1: se intercambian, porque σ1 es siempre el mayor.")
             s1m, s2m = s2m, s1m
-        sci_m = col1.number_input("σci (MPa)", 1.0, 400.0, float(ss.get("sigma_ci", o_ejemplo("ucs", 110.0))))
-        gamma_m = col2.number_input("γ (t/m³)  ", 1.5, 5.0, o_ejemplo("gamma", 2.7), 0.05)
+        sci_m = col1.number_input("σci (MPa)", 1.0, 400.0, o_ejemplo("ucs", 110.0) if fijo() else float(ss.get("sigma_ci", 110.0)), disabled=fijo())
+        gamma_m = col2.number_input("γ (t/m³)  ", 1.5, 5.0, o_ejemplo("gamma", 2.7), 0.05, disabled=fijo())
         b = col1.number_input("Ancho B (m)", 1.0, 30.0, 4.0, 0.5)
         h = col2.number_input("Altura H (m)", 1.0, 30.0, 4.0, 0.5)
         try:

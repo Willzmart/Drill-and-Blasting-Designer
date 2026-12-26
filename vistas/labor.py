@@ -45,19 +45,15 @@ def _formulario() -> DatosLabor:
             if st.toggle(f"Anclar los pernos fuera de la zona dañada ({dn:.2f} m)", value=True):
                 d.dano = dn
         d.longitud = cc[2].number_input("Longitud (m)", 1.0, 10000.0, 100.0, 10.0)
-        cc = st.columns(3)
-        d.profundidad = macizo.campo(cc[0], "prof")
-        d.gamma_t = macizo.campo(cc[1], "gamma")
-        d.k = macizo.campo(cc[2], "k")
-    with st.expander("2 · Geomecánica", expanded=True):
-        cc = st.columns(3)
-        d.rmr = macizo.campo(cc[0], "rmr")
-        d.q = macizo.campo(cc[1], "q")
-        d.sigma_ci = macizo.campo(cc[2], "ucs")
-        macizo.aviso_q()
         cc = st.columns(2)
-        d.jn = macizo.campo(cc[0], "jn")
-        d.jr = macizo.campo(cc[1], "jr")
+        d.profundidad = macizo.campo(cc[0], "prof")
+        d.k = macizo.campo(cc[1], "k")
+    with st.expander("2 · Geomecánica", expanded=True):
+        macizo.elegir_donde(st, "_labor")
+        m = macizo.actual()
+        d.rmr, d.q, d.sigma_ci, d.jn, d.jr, d.gamma_t = m["rmr"], m["q"], m["ucs"], m["jn"], m["jr"], m["gamma"]
+        macizo.resumen(st, m, ("ucs", "gamma", "rmr", "q", "jn", "jr"))
+        macizo.aviso_q(m)
         d.criterio_carga = st.selectbox("Carga de diseño", CRITERIOS)
     with st.expander("3 · Opciones de sostenimiento"):
         cc = st.columns(2)

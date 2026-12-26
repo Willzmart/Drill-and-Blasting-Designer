@@ -307,6 +307,49 @@ def _box(x0, x1, y0, y1, z0, z1, name, color="#555"):
 DRIFT_COLORS = ["#1f77b4", "#2ca02c", "#9467bd"]
 
 
+def _loft(a, b, nombre, color, op, cara=True):
+    """Cuerpo entre dos contornos cerrados con los mismos puntos: tajeos que se apartan de la galería o con contactos inclinados."""
+    A, B = np.asarray(a, float)[:-1], np.asarray(b, float)[:-1]
+    n = len(A)
+    V = np.vstack([A, B])
+    T = [t for i in range(n) for j in [(i + 1) % n] for t in ((i, j, n + j), (i, n + j, n + i))] + [(0, i, i + 1) for i in range(1, n - 1)] + [(n, n + i, n + i + 1) for i in range(1, n - 1)]
+    I = np.array(T)
+    L = [[], [], []]
+    for i in range(n):
+        for p, q in ((A[i], A[(i + 1) % n]), (B[i], B[(i + 1) % n]), (A[i], B[i])):
+            for k in range(3):
+                L[k] += [p[k], q[k], None]
+    o = [go.Scatter3d(x=L[0], y=L[1], z=L[2], mode="lines", line=dict(color=color, width=3), name=nombre, hoverinfo="skip")]
+    if cara:
+        o.insert(0, go.Mesh3d(x=V[:, 0], y=V[:, 1], z=V[:, 2], i=I[:, 0], j=I[:, 1], k=I[:, 2], color=color, opacity=op, name=nombre, hoverinfo="skip"))
+    return o
+
+
+COL_TRAZO = dict(paralelo="#2a8a57", abanico="#c8553d")
+
+
+def anillo(res, i=0, height=560):
+    """Sección de un anillo de taladros largos: veta, galerías, taladros por tipo y equipo."""
+    a = res.p["anillos"][i]
+    f = go.Figure()
+    x, y = _xy(a["seccion"])
+    f.add_trace(go.Scatter(x=x, y=y, mode="lines", fill="toself", fillcolor=ROCK_FILL, line=dict(color="#333", width=2), name="Veta / tajeo", hoverinfo="skip"))
+    for k, g in enumerate(res.p["galerias"]):
+        x, y = _xy(g)
+        f.add_trace(go.Scatter(x=x, y=y, mode="lines", fill="toself", fillcolor="rgba(31,119,180,0.12)", line=dict(color="#1f77b4", width=2), name="Galerías", showlegend=k == 0, hoverinfo="skip"))
+    for t, col in COL_TRAZO.items():
+        q = [h for h in a["taladros"] if h[2] == t]
+        if q:
+            f.add_trace(go.Scatter(x=[v for h in q for v in (h[0][0], h[1][0], None)], y=[v for h in q for v in (h[0][1], h[1][1], None)], mode="lines+markers", marker=dict(size=4), line=dict(color=col, width=2),
+                                   name=f"{'Paralelos' if t == 'paralelo' else 'En abanico'} ({len(q)})", hoverinfo="skip"))
+    p = sorted({(round(float(h[3][0]), 2), round(float(h[3][1]), 2)) for h in a["taladros"]})
+    f.add_trace(go.Scatter(x=[q[0] for q in p], y=[q[1] for q in p], mode="markers", marker=dict(symbol="x", size=9, color="#7a3fa0"), name="Pivote del equipo", hoverinfo="skip"))
+    f.update_yaxes(scaleanchor="x", scaleratio=1, title="Altura z (m)", zeroline=False)
+    f.update_xaxes(title="Ancho y (m)", zeroline=False)
+    f.update_layout(height=height, plot_bgcolor="white", margin=dict(l=10, r=10, t=10, b=10), legend=dict(orientation="h", y=-0.12))
+    return f
+
+
 def stope_traces(sc, show_shell=True):
     """Tajeo (prisma de su sección real, inclinada si corresponde), chimenea slot y galerías de cada nivel,
     todo en la misma escala."""
@@ -314,7 +357,10 @@ def stope_traces(sc, show_shell=True):
     if "box" not in sc:
         return out
     bx = sc["box"]
-    if sc.get("stope_sec"):
+    if sc.get("lofts"):
+        for a, b, nm, col, op in sc["lofts"]:
+            out += _loft(a, b, nm, col, op, show_shell or nm != "Tajeo")
+    elif sc.get("stope_sec"):
         sec = sc["stope_sec"]
         if show_shell:
             out.append(_prism(sec, "yz", bx[0], bx[1], 0.05, "Tajeo", "#8a8a8a"))
@@ -322,7 +368,9 @@ def stope_traces(sc, show_shell=True):
         out.append(_ring(sec, "yz", bx[1], "Contorno del tajeo (fin)", None, "#555"))
     else:
         out.append(_box(*bx, "Bloque / tajeo"))
-    if sc.get("slot_sec") and sc.get("slot_box"):
+    if sc.get("lofts"):
+        pass
+    elif sc.get("slot_sec") and sc.get("slot_box"):
         x0, x1 = sc["slot_box"][0], sc["slot_box"][1]
         out.append(_prism(sc["slot_sec"], "yz", x0, x1, 0.16, "Chimenea / cámara slot (cara libre)", "#d62728"))
         out.append(_ring(sc["slot_sec"], "yz", x0, "Slot (contorno)", None, "#d62728"))

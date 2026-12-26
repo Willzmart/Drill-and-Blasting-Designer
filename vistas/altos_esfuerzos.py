@@ -3,7 +3,7 @@ import streamlit as st
 
 from calculos import altos_esfuerzos as ae
 from calculos import dibujo3d
-from comun.macizo import datos
+from comun.macizo import actual, fijo, o_ejemplo
 from vistas.dibujo import ver
 from vistas.dibujo import metric_row, veredicto
 
@@ -31,7 +31,7 @@ def render():
         metric_row([("R0 (m)", f"{e.r0:.2f}"), ("PPV (m/s)", f"{e.ppv:.2f}"),
                     ("Ekt (kJ/m²)", f"{e.ekt:.1f}"), ("Demanda FS·Ekt (kJ/m²)", f"{e.demanda:.1f}")])
         st.info(f"Intensidad del daño (Cuadro N°26): **{e.intensidad}**")
-        esp = m / 1000 / datos()["gamma"] / area
+        esp = m / 1000 / actual()["gamma"] / area
         st.caption(f"Con esa área, la masa equivale a una capa de {esp:.2f} m de roca.")
         if e.ekt <= 0:
             st.info(f"La energía cinética no alcanza para levantar el bloque {di:.1f} m desde el piso: a esa distancia no hay demanda.")
@@ -39,7 +39,7 @@ def render():
             st.caption(f"Componente cinética {e.ek:.1f} kJ + gravitatoria {e.eg:.1f} kJ.")
 
         M = st.session_state.get("malla") or dict(ancho=4.0, alto=4.0)
-        ver(dibujo3d.eyeccion(m, di, r, datos()["gamma"], M["ancho"], M["alto"], ubic), "v3_eyec",
+        ver(dibujo3d.eyeccion(m, di, r, actual()["gamma"], M["ancho"], M["alto"], ubic), "v3_eyec",
             f"Labor de {M['ancho']:.1f} × {M['alto']:.1f} m. El bloque se dibuja como un cubo de esa masa.")
         st.subheader("Sistema de sostenimiento")
         elegidos = st.multiselect("Elementos que trabajan juntos", list(ae.ELEMENTOS_ENERGIA),
@@ -62,8 +62,8 @@ def render():
         s2 = cc[1].number_input("σ2 (MPa)", 0.0, 300.0, 30.0)
         s3 = cc[2].number_input("σ3 (MPa)", 0.0, 300.0, 20.0)
         cc = st.columns(2)
-        er = cc[0].number_input("Módulo de elasticidad (GPa)", 1.0, 150.0, 50.0)
-        nu = cc[1].number_input("Poisson ν", 0.05, 0.49, 0.25, 0.01)
+        er = cc[0].number_input("Módulo de elasticidad (GPa)", 1.0, 150.0, o_ejemplo("e", 50.0), disabled=fijo())
+        nu = cc[1].number_input("Poisson ν", 0.05, 0.49, o_ejemplo("nu", 0.25), 0.01, disabled=fijo())
         edr = ae.energia_deformacion(s1, s2, s3, er * 1000, nu)
         st.metric("Energía de deformación (kJ/m³)", f"{edr * 1000:.1f}")
         st.caption("Ec. 56 en su forma elástica 1/(2E); el libro imprime 1/E.")

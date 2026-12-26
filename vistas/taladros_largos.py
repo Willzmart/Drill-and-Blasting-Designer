@@ -1,7 +1,7 @@
 import pandas as pd
 import streamlit as st
 
-from comun.macizo import o_ejemplo
+from comun.macizo import actual, fijo, o_ejemplo, sigma_t
 from calculos import taladros_largos as tl
 from calculos import dibujo3d
 from vistas.dibujo import ver
@@ -23,8 +23,8 @@ def render():
         rho = cc[1].number_input("Densidad de roca (t/m³)", 1.5, 5.0, 2.6, 0.05)
         rws = cc[2].number_input("RWS (% ANFO)", 50.0, 200.0, 110.0, 5.0) / 100
         cc = st.columns(3)
-        rmr = cc[0].number_input("RMR", 0, 100, o_ejemplo("rmr", 55))
-        rqd = cc[1].number_input("RQD (%)", 0.0, 100.0, o_ejemplo("rqd", 55.6))
+        rmr = cc[0].number_input("RMR", 0, 100, o_ejemplo("rmr", 55), disabled=fijo())
+        rqd = cc[1].number_input("RQD (%)", 0.0, 100.0, o_ejemplo("rqd", 55.6), disabled=fijo())
         desv = cc[2].number_input("Desviación (mm/m)", 0.0, 50.0, 10.0) / 1000
         emb = cc[0].number_input("Error de emboquille (mm)", 0.0, 100.0, 20.0) / 1000
         b1_txt = cc[1].text_input("Burden 1ra sección (vacío = 1.5·Ø3)", "")
@@ -55,7 +55,7 @@ def render():
 
     with t2:
         cc = st.columns(3)
-        rmr2 = cc[0].number_input("RMR ", 0, 100, o_ejemplo("rmr", 55))
+        rmr2 = cc[0].number_input("RMR ", 0, 100, o_ejemplo("rmr", 55), disabled=fijo())
         lt2 = cc[1].number_input("Longitud (m) ", 1.0, 40.0, 10.0, 0.5)
         n = cc[2].number_input("Taladros del arranque", 1, 12, 5)
         cc = st.columns(2)
@@ -83,7 +83,7 @@ def render():
         kv = cc[0].number_input("Kv", 0.7, 1.0, 0.8, 0.05)
         dmm = cc[1].number_input("Ø perforación (mm)", 30.0, 200.0, 64.0)
         pd_ = cc[2].number_input("Presión de detonación (kg/cm²)", 1000.0, 300000.0, 50000.0, 1000.0)
-        rt = cc[3].number_input("Resistencia a tracción (kg/cm²)", 10.0, 500.0, 100.0)
+        rt = cc[3].number_input("Resistencia a tracción (kg/cm²)", 0.0, 600.0, round(sigma_t(actual()) * 10.197, 1) if fijo() else 100.0, disabled=fijo())
         st.metric("Burden Pearse (m)", f"{tl.burden_pearse(kv, dmm, pd_, rt):.2f}")
         st.subheader("Langefors")
         cc = st.columns(4)

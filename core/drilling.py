@@ -93,6 +93,26 @@ def collar_from_pivot(drift: Polygon, pivot, toe):
     return c, math.hypot(c[0] - pivot[0], c[1] - pivot[1])
 
 
+def banda_paralela(ds: DrillSetup, uy=0.0, uz=-1.0):
+    """Tramo del piso (respecto al eje del tajeo) desde donde el equipo puede emboquillar un taladro de dirección (uy, uz):
+    el carrusel, girado con el taladro, tiene que caber en la labor y la boca tiene que caer en el piso. None si no cabe."""
+    sec, dr, a = ds.section(), drift_polygon(ds), feed_angle(uy, uz)
+    t, m = ds.pivot_h / max(abs(uz), 1e-6), sec.floor_width / 2
+    ys = [y for y in np.arange(-m, m + 1e-9, 0.02) if rig_fits(dr, ds, (y - uy * t, ds.pivot_h), a)]
+    return (float(ys[0]) + ds.drift_y, float(ys[-1]) + ds.drift_y) if ys else None
+
+
+def bocas_paralelas(W, n, ds, uy=0.0, uz=-1.0):
+    """Posición transversal de n taladros paralelos repartidos en el ancho W, llevados a lo que el equipo alcanza."""
+    y = np.linspace(-W / 2 + W / (2 * n), W / 2 - W / (2 * n), n)
+    b = banda_paralela(ds, uy, uz)
+    if b is None:
+        return y, None
+    if y[0] < b[0] or y[-1] > b[1]:
+        y = np.clip(y, *b) if n == 1 else np.linspace(*np.clip((y[0], y[-1]), *b), n)
+    return y, b
+
+
 def drift_centers(ds: DrillSetup, stope_w: float, narrow: bool):
     """Ejes de las labores de perforación para taladros paralelos."""
     sec = ds.section()

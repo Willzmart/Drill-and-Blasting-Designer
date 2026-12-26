@@ -5,17 +5,17 @@ Pearse del curso de taladros largos y el retacado escalonado de anillos (AEL / O
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import pandas as pd
 from shapely.geometry import LineString, Point, Polygon
 
 from shapely import affinity
-from .drilling import DrillSetup, carousel, collar_from_pivot, drift_centers, drift_polygon, feed_angle, rig_fits
+from .drilling import DrillSetup, bocas_paralelas, carousel, collar_from_pivot, drift_centers, drift_polygon, feed_angle, rig_fits
 from .common import charge_warnings
 from .domains import DomainOptions, apply_domains
-from .slot import SlotOptions, place_slot, run_slot
+from .slot import SLOT_DIR, SlotOptions, place_slot, run_slot
 from .common import (CONTOUR_CHARGES, KONYA_EQS, add_cord_cost, cartridge_column, log_cartridge_column, Explosive, Result, Rock, ash_burden, bmax_holmberg, bmax_langefors,
                      colors_for, finalize_holes, konya_burden, konya_spacing, new_hole, pearse_course_burden,
                      ring_stemming, rustan_burden, summary_common, torbica_burden)
@@ -30,7 +30,13 @@ PROD_METHODS = [
     "Corte y relleno — realce (perforación vertical/inclinada)",
     "Corte y relleno — breasting (perforación horizontal)",
     "Cámaras de obra pública — banqueo por fases",
+    "Taladros largos desde galerías (paralelos, abanico o mixta)",
 ]
+LARGOS = PROD_METHODS[9]                  # reúne los tres primeros, que quedan para el cálculo interno y los proyectos viejos
+ANILLO = (PROD_METHODS[2], LARGOS)        # se diseñan en la sección transversal, anillo por anillo
+METODOS_UI = [LARGOS, *PROD_METHODS[3:9]]
+TRAZADOS = ["Automática", "Paralela", "Mixta", "Abanico"]
+DESDE = ["Galería superior", "Galería inferior", "Las dos galerías"]
 CRITERIA = ["Langefors (LJ cap. 20 y 24)", "Holmberg — tajeo (Carpio / LJ cap. 22)",
             "Consumo específico (LJ §4, subniveles)",
             "Konya (Konya caps. 6–7; curso de taladros largos)", "Ash: B = Kb·De/12 (curso)",
@@ -61,11 +67,14 @@ NOTES = {
     PROD_METHODS[8]: "LJ §7: cámaras pequeñas (< 10 m: galería piloto, destrozas laterales y banqueo; horizontales "
                      "32–45 mm, verticales 50 mm) y grandes (hasta 60 m, fases descendentes; horizontales 32–45 mm, "
                      "verticales 50–65 mm). Las fases de galería se diseñan en el modo 'Avance'.",
+    LARGOS: "En cada anillo se corta la veta con el plano perpendicular a la galería. Se trazan taladros paralelos a las cajas desde donde cabe el equipo y, si no alcanzan, se completan o se "
+            "reemplazan por un abanico. Entre los trazados que cubren la sección se elige el de menos metros perforados.",
 }
 DEFAULTS = {  # D (mm), criterio, explosivo sugerido
     PROD_METHODS[0]: (165, CRITERIA[0]), PROD_METHODS[1]: (64, CRITERIA[0]), PROD_METHODS[2]: (64, CRITERIA[2]),
     PROD_METHODS[3]: (165, CRITERIA[0]), PROD_METHODS[4]: (76, CRITERIA[0]), PROD_METHODS[5]: (45, CRITERIA[1]),
     PROD_METHODS[6]: (38, CRITERIA[0]), PROD_METHODS[7]: (38, CRITERIA[1]), PROD_METHODS[8]: (51, CRITERIA[0]),
+    LARGOS: (64, CRITERIA[2]),
 }
 CE0_TABLE = {"Fisurada y dura": 0.60, "Con juntas": 0.55, "Fracturada": 0.50, "Relativamente homogénea": 0.45,
              "Homogénea y dura": 0.40, "Blanda y homogénea": 0.35}  # Tabla 24.4 LJ
@@ -141,6 +150,29 @@ class ProdOptions:
     exc: Explosive | None = None  # explosivo (cartucho) de contorno
     juntas: object | None = None       # nucleo.juntas.Cierre en el plano de la vista (malla y recortes)
     juntas_slot: object | None = None  # nucleo.juntas.Cierre en los ejes de la sección del slot
+    # taladros largos desde galerías: width es la potencia real (o el ancho del tajeo si es transversal)
+    veta_n: tuple | None = None        # normal de la veta en los ejes de la malla; None = dip_deg y dip_side, con la galería en el rumbo
+    transversal: bool = False          # la galería cruza la veta
+    desde: str = DESDE[0]
+    trazado: str = TRAZADOS[0]
+    veta_m: float | None = None        # potencia real si el tajeo se abre más ancho que la veta; None = todo el ancho es mineral
+
+
+PARALELOS = (PROD_METHODS[0], PROD_METHODS[1], PROD_METHODS[3])
+HOLGURA = 1.05        # la potencia puede pasar hasta 5 % el piso de la labor (se desquincha)
+
+
+def labor_paralelos(o: ProdOptions) -> DrillSetup:
+    """Labor desde donde se perforan los taladros paralelos: la galería tal como es o un corte superior de todo el ancho."""
+    ds = o.drill or DrillSetup(full_width=True)
+    if ds.full_width:
+        ds = replace(ds, kind="Rectangular", width=o.width + 0.4, drift_y=0.0)
+    return replace(ds, n_drifts=1)
+
+
+def ancho_paralelo(ds: DrillSetup) -> float:
+    """Mayor potencia que se perfora en paralelo desde una galería."""
+    return ds.section().floor_width * HOLGURA
 
 
 def _burden(o: ProdOptions, rock: Rock, ex: Explosive, L, q, f, log, fase):
@@ -231,7 +263,214 @@ def burden_table(rock: Rock, ex: Explosive, o: ProdOptions, L: float, q: float) 
 
 
 def run_produccion(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
-    return _run(rock, ex, o, cost)
+    aviso = None
+    if o.method in PARALELOS and not labor_paralelos(o).full_width and o.width > ancho_paralelo(o.drill):
+        a = o.drill.section().floor_width
+        aviso = (f"El tajeo pedido mide {o.width:.1f} m y la galería {a:.1f} m. En paralelo solo se perforan los {a:.1f} m de la galería: el diseño, el tonelaje y el consumo son de ese ancho; "
+                 f"quedan {o.width - a:.1f} m sin perforar.")
+        o = replace(o, width=a)
+    res = _run(rock, ex, o, cost)
+    res.warnings = list(dict.fromkeys(res.warnings))
+    if aviso:
+        res.warnings.insert(0, aviso)
+    return res
+
+
+# ---------------------------------------------------------------- taladros largos desde galerías
+def veta(o):
+    """(c, t, ancho horizontal, k): en la sección, la veta se corre c = dy/dz al subir y t = dy/dx al avanzar; k = dx/dz de los contactos si es transversal."""
+    if o.veta_n is not None:
+        n = np.asarray(o.veta_n, float) / np.linalg.norm(o.veta_n)
+    else:
+        a = math.radians(o.dip_deg)
+        n = np.array([0.0, math.sin(a), -o.dip_side * math.cos(a)])
+    if o.transversal:
+        k = -n[2] / n[0] if abs(n[0]) > 1e-6 else 0.0
+        return 0.0, 0.0, o.width, min(max(k, 0.0), math.tan(math.radians(30)))
+    return -n[2] / n[1], -n[0] / n[1], o.width / abs(n[1]), 0.0
+
+
+class _Puesto:
+    """Galería de perforación en la sección (y, z'), con las posiciones del pivote donde el carrusel cabe en cada dirección."""
+    def __init__(self, ds, yc, base, kz, sube):
+        self.ds, self.yc, self.sube = ds, yc, sube
+        self.poly = affinity.translate(affinity.scale(drift_polygon(ds), 1.0, kz, origin=(0, 0)), yc, base)
+        self.zp = base + ds.pivot_h * kz
+        self.piso, self.techo, self.m = base, self.poly.bounds[3], ds.section().floor_width / 2
+        self._c = {}
+
+    def pivotes(self, u):
+        a = feed_angle(*u)
+        k = round(math.degrees(a))
+        if k not in self._c:
+            self._c[k] = [y for y in np.arange(self.yc - self.m, self.yc + self.m + 1e-9, 0.05) if rig_fits(self.poly, self.ds, (y, self.zp), a)]
+        return self._c[k]
+
+
+def _marcha(cam, p0, prev, S, g):
+    """Fondos a lo largo del camino `cam`, separados S en perpendicular al taladro anterior. Devuelve (fondos, lo que sobra al final)."""
+    ln = LineString(cam)
+    o, a, u = [], *prev
+    for s in np.arange(0.0, ln.length + 0.05, 0.05):
+        q = ln.interpolate(min(s, ln.length))
+        q = np.array([q.x, q.y])
+        if abs(u[0] * (q[1] - a[1]) - u[1] * (q[0] - a[0])) >= S and g.distance(Point(q)) > 1.0:
+            o.append(q)
+            a, u = np.array(p0), (q - p0) / np.linalg.norm(q - p0)
+    q = np.array(cam[-1])
+    return o, abs(u[0] * (q[1] - a[1]) - u[1] * (q[0] - a[0]))
+
+
+def _camino(cam, p0, prev, S, g):
+    """El mismo reparto con el espaciamiento reducido hasta 25 % para que el último taladro quede cerca de medio espaciamiento del borde."""
+    c = [(abs(r / (S * f) - 0.5) + 0.6 * (1 - f), o) for f in np.arange(1.0, 0.74, -0.025) for o, r in [_marcha(cam, p0, prev, S * f, g)]]
+    return min(c, key=lambda q: q[0])[1]
+
+
+def _paralelos(P, pu, c, S):
+    """Taladros paralelos a las cajas: (posiciones en el borde cercano, índices que alcanza el equipo, dirección, borde cercano, borde lejano)."""
+    z0, z1 = P.bounds[1], P.bounds[3]
+    zr, zf = (z0, z1) if pu.sube else (z1, z0)
+    u = np.array([c, 1.0]) * (1 if pu.sube else -1) / math.hypot(c, 1)
+    y0, _, y1, _ = P.intersection(LineString([(-1e3, zr + (1e-6 if pu.sube else -1e-6)), (1e3, zr + (1e-6 if pu.sube else -1e-6))])).bounds
+    w = y1 - y0
+    n = max(1, math.ceil(w * abs(u[1]) / S - 0.15))
+    y = y0 + w * (np.arange(n) + 0.5) / n
+    pv = pu.pivotes(u)
+    if not pv:
+        return y, [], u, zr, zf
+    b = np.array([pv[0], pv[-1]]) + u[0] / u[1] * (zr - pu.zp)
+    h = 0.25 * S / abs(u[1])                                       # se corre hasta un cuarto de espaciamiento para que quepa el equipo
+    q = np.clip(y, *b)
+    ok = [i for i in range(n) if abs(q[i] - y[i]) <= h + 1e-9]
+    y = np.where(np.abs(q - y) <= h + 1e-9, q, y)
+    ok = [i for j, i in enumerate(ok) if j == 0 or y[i] - y[ok[j - 1]] >= 0.5 * S]
+    return y, ok, u, zr, zf
+
+
+def _trazar(P, pu, c, S, modo):
+    """Taladros de una galería en su parte de la sección. Devuelve [(boca, fondo, tipo, pivote)] y cuántos no pudo orientar el equipo."""
+    y, ok, u, zr, zf = _paralelos(P, pu, c, S)
+    T, choque = [], 0
+
+    def pon(p, q, tipo):
+        nonlocal choque
+        v = np.asarray(q, float) - p
+        v /= np.linalg.norm(v)
+        pv = pu.pivotes(v)
+        if not pv:
+            choque += 1
+            return
+        p = np.array([min(pv, key=lambda a: abs(a - p[0])), pu.zp]) if tipo == "abanico" else p
+        b, _ = collar_from_pivot(pu.poly, p, q)
+        if math.dist(b, q) >= 1.0:
+            T.append((np.array(b), np.array(q, float), tipo, p))
+    x0, x1 = (P.intersection(LineString([(-1e3, z), (1e3, z)])).bounds for z in (zr + (1e-6 if pu.sube else -1e-6), zf + (-1e-6 if pu.sube else 1e-6)))
+    A, B_, C, D = (x0[0], zr), (x1[0], zf), (x1[2], zf), (x0[2], zr)        # cerca-izquierda, lejos-izquierda, lejos-derecha, cerca-derecha
+    if modo == "Abanico" or not ok:
+        if modo in ("Paralela", "Mixta"):
+            return [], len(y)
+        p = np.array([pu.yc + pu.ds.pivot_y, pu.zp])
+        ini = np.array(A) - p
+        ini /= np.linalg.norm(ini)
+        # el primer taladro queda a medio espaciamiento del borde
+        for q in _camino([A, B_, C, D], p, (p + _fuera(ini, p, B_) * 0.5 * S, ini), S, pu.poly):
+            pon(p, q, "abanico")
+        return T, choque
+    k = np.array([u[0] / u[1], 1.0])
+    for i in ok:
+        f = np.array([y[i], zr]) + k * (zf - zr)
+        p = np.array([y[i], zr]) + k * (pu.zp - zr)
+        pon(p, f, "paralelo")
+    if modo == "Paralela" or len(ok) == len(y):
+        return T, choque + (len(y) - len(ok))
+    for lado, i, cam in ((-1, ok[0], [B_, A]), (1, ok[-1], [C, D])):
+        if (i == 0) if lado < 0 else (i == len(y) - 1):
+            continue
+        f = np.array([y[i], zr]) + k * (zf - zr)
+        p = np.array([y[i], zr]) + k * (pu.zp - zr)
+        for q in _camino([tuple(f), *cam], p, (p, u), S, pu.poly):
+            pon(p, q, "abanico")
+    return T, choque
+
+
+def _fuera(u, p, ref):
+    """Normal a u que apunta hacia el lado contrario al tajeo que falta perforar."""
+    n = np.array([-u[1], u[0]])
+    return n if n @ (np.array(ref) - p) < 0 else -n
+
+
+def _cubre(P, T, S):
+    """Parte de la sección que queda a menos de ALCANCE·S de un taladro."""
+    from shapely import contains_xy
+    x0, y0, x1, y1 = P.bounds
+    X, Y = np.meshgrid(np.linspace(x0, x1, 26)[1:-1], np.linspace(y0, y1, 32)[1:-1])
+    k = contains_xy(P, X, Y)
+    Q = np.c_[X[k], Y[k]]
+    if not T or not len(Q):
+        return 0.0
+    d = np.full(len(Q), np.inf)
+    for a, b, *_ in T:
+        v = b - a
+        s = np.clip((Q - a) @ v / (v @ v), 0, 1)
+        d = np.minimum(d, np.hypot(*(Q - a - s[:, None] * v).T))
+    return float((d <= ALCANCE * S).mean())
+
+
+CUBRE = 0.93
+ALCANCE = 0.56         # Aegis pide que las grietas de taladros vecinos se traslapen de 2 a 12 %: cada taladro cubre a lo más 1.12·S/2 (Nong y otros, 2025)
+TRASLAPE = (0.02, 0.12)
+
+
+def traslape(rock: Rock, q, D_mm, S, K=700.0, alpha=0.7, n=4.0):
+    """(radio de rotura de un taladro, traslape con el vecino: 2r/S − 1). Holmberg–Persson hasta n veces la VPP crítica, con una carga de 24 diámetros.
+
+    Contraste con Aegis (Nong y otros, 2025; σci 263 MPa, K = 500, α = 0.9): Ø 76 mm da 0.81 m contra 0.95, y Ø 89 mm, 1.04 contra 1.02."""
+    from .domains import damage_radius
+    r = damage_radius(q, 24 * D_mm / 1000, n * rock.ppv_crit, K, alpha)
+    return r, 2 * r / S - 1
+
+
+def _socava(poly, y0, y1):
+    """Cuánto pasa la galería de cada contacto de la veta (izquierda, derecha), en m. Cero si la galería no toca la veta."""
+    a, _, b, _ = poly.bounds
+    return (0.0, 0.0) if b < y0 or a > y1 else (max(0.0, y0 - a), max(0.0, b - y1))
+
+
+def trazar_anillo(partes, c, S, modo):
+    """partes: [(polígono, puesto)]. Devuelve el trazado elegido y la comparación: N(tipo, taladros, cobertura, metros, choque), [dict]."""
+    from types import SimpleNamespace as N_
+    R = []
+    for t in TRAZADOS[1:]:
+        T, ch = [], 0
+        for P, pu in partes:
+            a, b = _trazar(P, pu, c, S, t)
+            T += [(*q, pu.sube) for q in a]
+            ch += b
+        tot = sum(P.area for P, _ in partes)
+        cob = sum(P.area * _cubre(P, [q for q in T if q[4] == pu.sube], S) for P, pu in partes) / tot
+        k = {q[2] for q in T}
+        R.append(N_(pedido=t, tipo="Mixta" if len(k) == 2 else "Paralela" if k == {"paralelo"} else "Abanico", taladros=T, cobertura=cob, metros=sum(math.dist(q[0], q[1]) for q in T), choque=ch,
+                    lmax=max([math.dist(q[0], q[1]) for q in T] or [0.0])))
+    if modo != TRAZADOS[0]:
+        return next(q for q in R if q.pedido == modo), R
+    m = max(q.cobertura for q in R)
+    return min((q for q in R if q.taladros and q.cobertura >= min(CUBRE, m - 0.02)), key=lambda q: q.metros * (1.0 if q.tipo == "Paralela" else 1.03), default=R[-1]), R
+
+
+def _bocas(res, o, n, S, u, lg):
+    """Bocas de una fila de taladros paralelos, siempre dentro de lo que alcanza el equipo en la labor."""
+    ds = labor_paralelos(o)
+    y, b = bocas_paralelas(o.width, n, ds, u[1], u[2])
+    if b is None:
+        res.warnings.append("El carrusel no cabe en la labor con esa inclinación: amplía la sección, baja el pivote o usa un equipo más compacto.")
+        return y, None
+    lg.add("2a. Labor de perforación y equipo", "Bocas posibles", "y", f"{b[0]:+.2f} a {b[1]:+.2f}", "m", "donde el carrusel cabe en la labor")
+    for g, lado in ((y[0] + o.width / 2, "−y"), (o.width / 2 - y[-1], "+y")):
+        if g > max(0.75 * S, 0.6 * o.width / n) + 0.05:
+            res.warnings.append(f"Al lado {lado} quedan {g:.1f} m entre el último taladro y el contacto (espaciamiento {S:.1f} m): el equipo no llega más allá dentro de la labor. "
+                                "Desplaza el eje de la galería hacia ese lado o amplíala.")
+    return y, b
 
 
 def _run(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
@@ -327,15 +566,15 @@ def _run(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
         if not (konya and o.konya_S):
             lg.add(fase, "Espaciamiento", "S", S, "m", "S = 1.25·B" if o.SB == 1.25 else "S = (S/B)·B")
         nrow_y = max(1, math.ceil(o.width / S)) if m == PROD_METHODS[1] else max(1, round(o.width / S))
-        ys = np.linspace(-o.width / 2 + o.width / (2 * nrow_y), o.width / 2 - o.width / (2 * nrow_y), nrow_y)
         nx = max(1, int((o.length - 0.5 * B) / B))
         u = (0.0, -o.dip_side * math.cos(dip), -math.sin(dip))
+        ys, banda = _bocas(res, o, nrow_y, S, u, lg)
         for i in range(nx):
             x = (i + 0.5) * B + 0.5 * B
             shift = (S / 2 if (o.staggered and i % 2 and nrow_y > 1) else 0.0)
             for y in ys:
                 yy = y + shift
-                if abs(yy) > o.width / 2 - (0.25 * S if shift else 0.0) + 1e-6:   # tresbolillo: no sobre el contacto
+                if shift and (abs(yy) > o.width / 2 - 0.25 * S + 1e-6 or banda and yy > banda[1] + 1e-6):   # tresbolillo: ni sobre el contacto ni fuera de la labor
                     continue
                 cargas, tacos, T, Lch = charge_column(L, B, bottom=False, plug=0.3 if o.breakthrough else 0.0,
                                                       decks=True)
@@ -504,6 +743,129 @@ def _run(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
                     K_override=Qm * len(toes) / (B * ring_area))
         res.p["fan_note"] = ("En abanicos la piedra y el espaciamiento varían a lo largo del taladro; Kuz-Ram usa el "
                              "espaciamiento de fondo y la carga media por sección.")
+    elif m == LARGOS:
+        H = o.height
+        c, t, wh, kx = veta(o)
+        beta = math.atan(kx)
+        kz = 1 / math.cos(beta)
+        res.p["kz_ring"] = kz
+        ds = replace(o.drill or DrillSetup(), full_width=False)
+        di = o.other or DrillSetup()
+        di = replace(di, pivot_h=ds.pivot_h, car_w=ds.car_w, car_h=ds.car_h, car_dz=ds.car_dz)
+        ys, yi = c * H / 2 + ds.drift_y, -c * H / 2 + di.drift_y       # la veta pasa por y = 0 a media altura; cada galería se mide desde el centro de la veta en su nivel
+        alto_i = di.section().polygon.bounds[3]
+        cz = c / kz
+        sup, inf = _Puesto(ds, ys, H * kz, kz, False), _Puesto(di, yi, -alto_i * kz, kz, True)
+        usa = dict(zip(DESDE, ([sup], [inf], [sup, inf])))[o.desde]
+        piso = 0.0 if o.breakthrough or o.desde != DESDE[0] else o.toe_gap
+
+        def seccion(x, a=piso, b=H):
+            f = lambda z: c * (z - H / 2) + t * x
+            return Polygon([(f(a) - wh / 2, a * kz), (f(a) + wh / 2, a * kz), (f(b) + wh / 2, b * kz), (f(b) - wh / 2, b * kz)])
+        Lt = H * kz * math.hypot(cz, 1)
+        Bm, B = _burden(o, rock, ex, Lt / len(usa), q, o.f, lg, fase)
+        B = cerrar(min(B, o.B_override) if o.B_override else B)
+        S = spacing(B, Lt / len(usa))
+        lg.add(fase, "Espaciamiento en el fondo", "S", S, "m", "en perpendicular al taladro")
+        F_d = "2a. Galerías y veta"
+        lg.add(F_d, "Buzamiento de la veta en la sección", "β", 90.0 if o.transversal else math.degrees(math.atan2(1, abs(c))), "°", "aparente, en el plano perpendicular a la galería")
+        lg.add(F_d, "Ancho horizontal del tajeo", "—", wh, "m", "ancho pedido" if o.transversal else "potencia / seno del buzamiento, corregido por el rumbo")
+        if abs(t) > 1e-3:
+            lg.add(F_d, "La veta se aparta de la galería", "dy/dx", t, "m/m", "por la diferencia entre el rumbo y el azimut de la galería")
+        for nm, d_, y_ in (("Galería superior", ds, ds.drift_y), ("Galería inferior", di, di.drift_y)):
+            lg.add(F_d, nm, "—", f"{d_.kind.split(' (')[0]} {d_.width:.2f} × {d_.height:.2f} m", "", f"a {y_:+.2f} m del centro de la veta en su nivel")
+        nr = max(1, int(o.length / B))
+        ani, memo = [], {}
+        medio = H / 2
+        for i in range(nr):
+            x = (i + 1) * B
+            k = round(t * x, 1)
+            if k not in memo:
+                xk = k / t if abs(t) > 1e-9 else 0.0
+                partes = [(seccion(xk), usa[0])] if len(usa) == 1 else [(seccion(xk, medio), sup), (seccion(xk, 0.0, medio), inf)]
+                memo[k] = trazar_anillo(partes, cz, S, o.trazado)
+                memo[k][0].sec = seccion(xk, 0.0).exterior.coords
+            a, comp = memo[k]
+            kg = 0.0
+            for j, (b0, f0, tipo, piv, sube) in enumerate(a.taladros):
+                L = math.dist(b0, f0)
+                if tipo == "paralelo":
+                    cargas, tacos, T, _ = charge_column(L, B, bottom=False, plug=0.3 if o.breakthrough and len(usa) == 1 else 0.0, decks=True)
+                else:
+                    ve = [q for q in a.taladros if q[4] == sube and q is not a.taladros[j]]
+                    an = lambda q: math.atan2(q[1][1] - q[0][1], q[1][0] - q[0][0])
+                    da = min([abs((an(q) - an(a.taladros[j]) + math.pi) % (2 * math.pi) - math.pi) for q in ve] or [0.5])
+                    s0 = max(1.0, min(0.6 * L, 0.5 * S / max(da, 1e-3)))
+                    s0 = min(0.75 * L, s0 * 1.35) if j % 2 else s0
+                    lb = L / 5
+                    cargas = [(s0, L, q)] if o.full_column else [(s0, max(s0, L - lb), o.col_ratio * q), (max(s0, L - lb), L, q)]
+                    tacos = [(0.0, s0)]
+                g_ = Polygon(a.sec).intersection(LineString([b0, f0]))         # del taladro solo se carga lo que va dentro del tajeo
+                e_ = Point(b0).distance(g_) if not g_.is_empty else L
+                if e_ > 0.3:
+                    cargas = [(max(s0_, e_ + 0.3), s1, q_) for s0_, s1, q_ in cargas if s1 - max(s0_, e_ + 0.3) > 0.3]
+                    tacos = [(0.0, cargas[0][0])] + [q_ for q_ in tacos if q_[0] > 0] if cargas else [(0.0, L)]
+                ux, uz = (f0 - b0) / L
+                add("Primera fila" if i == 0 else "Producción", i, f0[0], f0[1], x + b0[1] * math.sin(beta), b0[0], b0[1] * math.cos(beta), (uz * math.sin(beta), ux, uz * math.cos(beta)), L, cargas, tacos, B, S)
+                kg += sum((s1 - s0_) * q_ for s0_, s1, q_ in cargas)
+                if i == 0:
+                    lines2d.append(([b0[0], f0[0]], [b0[1], f0[1]]))
+            ani.append(dict(i=i + 1, x=x, tipo=a.tipo, n=len(a.taladros), m=a.metros, kg=kg, cobertura=a.cobertura, choque=a.choque, lmax=a.lmax, taladros=a.taladros, seccion=list(seccion(k / t if abs(t) > 1e-9 else 0.0).exterior.coords),
+                            comparacion=[(q.pedido, q.tipo, len(q.taladros), q.metros, q.cobertura, q.lmax) for q in comp], socava=_socava(inf.poly, *(c * -H / 2 + t * x + g_ * wh / 2 for g_ in (-1, 1)))))
+        P["anillos"] = ani
+        P["techo_izq"] = c > 0 if abs(c) > 0.02 else (o.domains is None or o.domains.hw_side < 0)
+        dm_ = o.domains or DomainOptions()
+        r_, tr_ = traslape(rock, q, ex.De_eq(o.D_mm), S, dm_.K, dm_.alpha, dm_.n_ob)
+        P["rotura"] = dict(r=r_, S=S, traslape=tr_, burden=2 * r_ / B - 1)
+        lg.add(fase, "Radio de rotura de un taladro", "r", r_, "m", f"VPP de {dm_.n_ob:.0f} veces la crítica; Holmberg–Persson K = {dm_.K:.0f}, α = {dm_.alpha:.2f}")
+        lg.add(fase, "Traslape de grietas en el fondo", "2r/S − 1", 100 * tr_, "%", "Aegis recomienda de 2 a 12 % (Nong y otros, 2025)")
+        P["largos"] = dict(buz=90.0 if o.transversal else math.degrees(math.atan2(1, abs(c))), alto=H, ancho=wh, potencia=o.width, B=B, S=S, transversal=o.transversal, galeria=max((ds if u_ is sup else di).section().floor_width for u_ in usa),
+                           planos=sum(abs(q_[1][1] - q_[0][1]) < math.sin(math.radians(15)) * math.dist(q_[0], q_[1]) for q_ in memo[round(t * B, 1)][0].taladros if not q_[4]))
+        P["mejora"] = None
+        if len(usa) == 1 and o.trazado == TRAZADOS[0] and not o.transversal and abs(c) > 0.02 and memo[round(t * B, 1)][0].tipo != "Paralela":
+            # con el pivote sobre la prolongación de la veta caben los taladros paralelos
+            pu = usa[0]
+            d_ = c * (pu.ds.pivot_h if pu is sup else pu.ds.pivot_h - alto_i)
+            ref = c * H / 2 if pu is sup else -c * H / 2
+            x_ = round(t * B, 1) / t if abs(t) > 1e-9 else 0.0
+            nu = _Puesto(pu.ds, ref + d_ + t * x_, H * kz if pu is sup else -alto_i * kz, kz, pu.sube)
+            T_, _ = _trazar(seccion(x_), nu, cz, S, "Paralela")
+            m_, hoy = sum(math.dist(q_[0], q_[1]) for q_ in T_), memo[round(t * B, 1)][0]
+            if _cubre(seccion(x_), T_, S) >= CUBRE and m_ <= 1.02 * hoy.metros:
+                P["mejora"] = dict(offset=d_ + t * x_, actual=pu.ds.drift_y, metros=m_, n=len(T_), hoy=hoy.metros, n_hoy=len(hoy.taladros), superior=pu is sup)
+        gal = [list(sup.poly.exterior.coords), list(inf.poly.exterior.coords)]
+        P["galerias"] = gal
+        a0 = memo[round(t * B, 1)][0]
+        cars = [list(carousel((sup if not T_[4] else inf).ds, T_[3], feed_angle(*(T_[1] - T_[0]))).exterior.coords) for T_ in a0.taladros[:: max(1, len(a0.taladros) - 1)]]
+        P["drill2d"] = dict(drift=gal[int(o.desde == DESDE[1])], others=[gal[int(o.desde != DESDE[1])]], pivots=sorted({(round(float(q[3][0]), 2), round(float(q[3][1]), 2)) for q in a0.taladros}), carousels=cars, feed=[([q[3][0], q[0][0]], [q[3][1], q[0][1]]) for q in a0.taladros])
+        res.p["malla"] = "Mixta" if len({q["tipo"] for q in ani}) > 1 else ani[0]["tipo"]
+        lg.add(fase, "Trazado", "—", ", ".join(f"{sum(q['tipo'] == z for q in ani)} anillo(s) {z.lower()}" for z in dict.fromkeys(q["tipo"] for q in ani)), "",
+               "elegido por la app: cubre la sección con menos metros" if o.trazado == TRAZADOS[0] else "impuesto")
+        lg.add(fase, "Sección cubierta, el peor anillo", "—", 100 * min(q["cobertura"] for q in ani), "%", f"roca a menos de {ALCANCE}·S de un taladro")
+        malos = [q["i"] for q in ani if q["cobertura"] < CUBRE - 0.03]
+        if malos:
+            res.warnings.append(f"Desde estas galerías no se cubre toda la sección en {len(malos)} de {nr} anillos (del {malos[0]} al {malos[-1]}); el peor llega a {100 * min(q['cobertura'] for q in ani):.0f} %. "
+                                "Acerca la galería a la veta, perfora desde las dos galerías o cambia el trazado.")
+        if any(q["choque"] for q in ani) and o.trazado != TRAZADOS[0]:
+            res.warnings.append(f"Hasta {max(q['choque'] for q in ani)} taladro(s) por anillo no se pueden orientar con el equipo dentro de la galería y se omiten.")
+        ar = wh * H
+        sec0 = [(y, z / kz) for y, z in seccion(0.0, 0.0).exterior.coords]
+        outline = [(y, z) for y, z in seccion(0.0, 0.0).exterior.coords]
+        vol = min(o.rows_blast, nr) * B * ar
+        yb = [y + t * x for y, _ in sec0 for x in (0.0, o.length)]
+        lof = lambda p, x_, sg=1.0: [(x_ + kx * z, y + t * x_ * sg, z) for y, z in p]
+        scene["lofts"] = [(lof(sec0, 0.0), lof(sec0, o.length), "Tajeo", "#8a8a8a", 0.06)]
+        scene.update(box=(0, o.length + kx * H, min(yb), max(yb), 0.0, H), seccion=sec0, deriva=t, inclina=kx, largo=o.length, dy=c,
+                     drifts3d=[(list(affinity.translate(drift_polygon(ds), ys, H).exterior.coords), 0.0, o.length + kx * H, "Galería superior"),
+                               (list(affinity.translate(drift_polygon(di), yi, -alto_i).exterior.coords), 0.0, o.length, "Galería inferior")])
+        o.dip_deg = 90.0 if o.transversal else math.degrees(math.atan2(1, abs(c)))
+        o.dip_side = 1.0 if c >= 0 else -1.0
+        Ls = [(math.dist(q[0], q[1])) for z in ani for q in z["taladros"]]
+        Lm, Qr = float(np.mean(Ls)) if Ls else 1.0, float(np.mean([q["kg"] for q in ani]))
+        nb = max(1.0, float(np.mean([q["n"] for q in ani])))
+        frag = dict(B=B, S=S, q=q, Lc=max(Qr / nb / max(q, 1e-6), 0.1), H=Lm, limit=Bm, K_override=max(Qr, 1e-3) / (B * ar))
+        res.p["fan_note"] = "La malla cambia a lo largo del taladro cuando hay abanico; Kuz-Ram usa el espaciamiento de fondo y la carga media por anillo."
+        xlabel, ylabel = "Ancho del tajeo y (m)", "Altura z (m)" if kz < 1.001 else "Distancia en el plano del anillo z' (m)"
     elif m == PROD_METHODS[3]:  # VCR
         Qs = 1.5 * math.pi * D ** 3 * ex.rho * 1000
         Dc = o.Et * Qs ** (1 / 3)
@@ -528,7 +890,7 @@ def _run(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
         nx = max(1, int(o.length / S))
         ny = max(1, int(o.width / S))
         xs = np.linspace(S / 2, o.length - S / 2, nx)
-        ys = np.linspace(-o.width / 2 + S / 2, o.width / 2 - S / 2, ny)
+        ys, _ = _bocas(res, o, ny, S, (0.0, 0.0, -1.0), lg)
         H = o.height
         for x in xs:
             for y in ys:
@@ -718,7 +1080,7 @@ def _run(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
             xlabel, ylabel = "Ancho y (m)", "Altura z (m)"
             frag = dict(B=B, S=S, q=q, Lc=L - o.k_T * max(10 * D, min(0.7 * B, 25 * D)), H=L, limit=Bm)
     slot_rel = None
-    if o.slot_on and m in PROD_METHODS[:3] and rows:      # el VCR no lleva chimenea slot
+    if o.slot_on and m in (*PROD_METHODS[:3], LARGOS) and rows:      # el VCR no lleva chimenea slot
         slot_rel, order = _add_slot(res, rock, ex, o, rows, order, scene, lg, outline, lines2d)
     o._ex_bulk_em = bool(ex.granel and "ANFO" not in ex.name)
     if o.domains is not None and o.domains.on and m in DOMAIN_METHODS and rows:
@@ -726,7 +1088,7 @@ def _run(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
     res.holes = finalize_holes(rows, order)
     charge_warnings(res)
     Lmax = float(res.holes.L.max()) if len(res.holes) else 0.0
-    if m in PROD_METHODS[:3] and len(res.holes):
+    if m in (*PROD_METHODS[:3], LARGOS) and len(res.holes):
         hp = res.holes[res.holes.grupo >= 0]
         Fq = "2b. Carga de los taladros largos"
         if o.full_column:
@@ -750,7 +1112,7 @@ def _run(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
             res.warnings.append(f"Desviación de {o.alpha * 100:.1f} % en taladros de {Lmax:.0f} m: el curso de taladros "
                                 f"largos considera aceptable 2–3 % (en frentes se tolera hasta 5 %).")
         res.p["burden_table"] = burden_table(rock, ex, o, Lmax, q)
-        if m in PROD_METHODS[:4]:
+        if m in (*PROD_METHODS[:4], LARGOS):
             Lcap = o.Lmax_ft * 0.3048
             n_over = int((res.holes.L > Lcap + 1e-6).sum())
             lg.add("2b. Control de desviación", "Capacidad de perforación del equipo", "L_máx", Lcap, "m",
@@ -761,7 +1123,7 @@ def _run(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
                 res.warnings.append(f"{n_over} taladro(s) superan la capacidad del equipo ({o.Lmax_ft:.0f} pies = {Lcap:.1f} m; "
                                     f"el más largo mide {Lmax:.1f} m): reduzca la altura entre subniveles, agregue un "
                                     f"subnivel intermedio o perfore desde ambos niveles.")
-    if m == PROD_METHODS[2]:
+    if m in ANILLO:
         lg.add("2c. Tiempos (Onederra y Chitombo 2007)", "Retardo entre taladros de un anillo", "Δt",
                "3–15 ms/m de burden; cooperación óptima 5–25 ms", "", "")
     res.relief = slot_rel if slot_rel is not None else \
@@ -769,9 +1131,9 @@ def _run(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
     res.zone_order = [z for z in order if z in set(res.holes.zona)]
     res.zone_colors = colors_for(order)
     res.sources = sources
-    if slot_rel is not None and len(slot_rel) and m != PROD_METHODS[2]:
+    if slot_rel is not None and len(slot_rel) and m not in ANILLO:
         res.sources = [(r.x, r.y) for r in slot_rel.itertuples()]
-    res.view2d = dict(kind="plan" if outline and m not in (PROD_METHODS[2], PROD_METHODS[5], PROD_METHODS[7]) else "front",
+    res.view2d = dict(kind="plan" if outline and m not in (*ANILLO, PROD_METHODS[5], PROD_METHODS[7]) else "front",
                       outline=outline, openings=[], lines=lines2d, xlabel=xlabel, ylabel=ylabel)
     res.scene3d = scene
     if P.get("drill2d"):
@@ -781,7 +1143,7 @@ def _run(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
     if m in (PROD_METHODS[0], PROD_METHODS[1], PROD_METHODS[3]) and len(res.holes):
         _parallel_drilling(res, o, scene, lg)
     P["vol"] = vol
-    if m == PROD_METHODS[2]:  # en 2D sólo el primer anillo
+    if m in ANILLO:  # en 2D sólo el primer anillo
         res.p["view_filter"] = "Primera fila"
     kg_blast = _kg_per_blast(res, o)
     P["rows_blast"] = o.rows_blast
@@ -820,7 +1182,10 @@ def _run(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
             res.summary[f"ELOS {c['name'].lower()} (m)"] = c["elos"]
         res.summary["Dilución estimada (%)"] = 100 * dm["dilution"]
         res.summary["Mineral por metro de corrida (t/m)"] = dm["t_ore"]
-        res.summary["Estéril por sobrerotura (t/m)"] = dm["t_waste"]
+        if dm["t_plan"]:
+            res.summary["Dilución planeada (%)"] = 100 * dm["dil_plan"]
+            res.summary["Estéril por abrir más que la veta (t/m)"] = dm["t_plan"]
+        res.summary["Estéril por sobrerotura (t/m)"] = dm["t_waste"] - dm["t_plan"]
         if dm["grade_dil"] is not None:
             res.summary[f"Ley diluida ({dm['unit']})"] = dm["grade_dil"]
         for k, v in (dm.get("rp") or {}).get("summary", {}).items():
@@ -847,7 +1212,19 @@ def _add_slot(res, rock, ex, o: ProdOptions, rows, order, scene, lg, outline, li
     m = o.method
     so = o.slot or SlotOptions(widen=True)
     W = o.width
-    if m == PROD_METHODS[2]:
+    yc, kx = 0.0, 0.0
+    if m == LARGOS:
+        c, _, W, kx = veta(o)
+        H, base, dip, side = o.height, 0.0, math.degrees(math.atan2(1, abs(c))), 1.0 if c >= 0 else -1.0
+        abajo = o.desde == DESDE[1]
+        g = (o.other if abajo else o.drill) or DrillSetup()
+        a_g = g.section().floor_width
+        if o.desde != DESDE[2]:
+            so = replace(so, direction=SLOT_DIR[int(abajo)])
+        yc = c * H / 2 + min(max(0.0, g.drift_y - max(a_g - min(W, a_g), 0) / 2), g.drift_y + max(a_g - min(W, a_g), 0) / 2)      # centrado en la veta, sin salir de la galería
+        if abs(yc - c * H / 2) > W / 2:
+            res.warnings.append("La chimenea slot cae fuera de la veta porque la galería está muy lejos: se perfora donde alcanza el equipo.")
+    elif m == PROD_METHODS[2]:
         z_lo = -o.down_h if o.fan_type != "Ascendente" else 0.0
         z_top = o.drift_h + (o.up_h if o.fan_type != "Descendente" else 0.0)
         H, base, dip, side = z_top - z_lo, z_lo, 90.0, 1.0
@@ -856,6 +1233,11 @@ def _add_slot(res, rock, ex, o: ProdOptions, rows, order, scene, lg, outline, li
         dip = o.dip_deg if m in (PROD_METHODS[0], PROD_METHODS[1]) else 90.0
         side = o.dip_side
     from dataclasses import replace as _rep
+    W0 = W
+    if m == LARGOS:
+        W = min(W, a_g)
+    elif m == PROD_METHODS[2]:                  # desde la galería solo se ensancha su propio ancho; el resto lo abren los anillos
+        W = min(W, (o.drill or DrillSetup(width=o.drift_w, height=o.drift_h)).section().floor_width)
     a_t = min(so.a, W)                          # dimensión transversal de la chimenea: no más que el tajeo
     widen = so.widen and W > a_t + 0.5
     so2 = _rep(so, a=a_t, kind=so.kind if a_t == so.a else "Rectangular", L=H, widen=widen, slot_len=W,
@@ -864,7 +1246,15 @@ def _add_slot(res, rock, ex, o: ProdOptions, rows, order, scene, lg, outline, li
     thick = so2.slot_w if widen else so2.b
     xc = -thick / 2
     down = so2.direction.startswith("Desc")
-    hs, rl = place_slot(sr, xc, 0.0, dip, side, down, H)
+    hs, rl = place_slot(sr, xc, yc, dip, side, down, H)
+    if kx:                                      # chimenea paralela a los contactos de un tajeo transversal
+        for d_ in (hs, rl):
+            f_ = np.sqrt(1 + (kx * d_.uz) ** 2)
+            d_["X0"], d_["ux"], d_["uy"], d_["uz"], d_["L"] = d_.X0 + kx * d_.Z0, kx * d_.uz / f_, d_.uy / f_, d_.uz / f_, d_.L * f_
+            if "cargas" in d_:
+                d_["cargas"] = [[(a * f, b * f, q) for a, b, q in c_] for c_, f in zip(d_.cargas, f_)]
+                d_["tacos"] = [[(a * f, b * f) for a, b in (c_ or [])] for c_, f in zip(d_.tacos, f_)]
+                d_["kg"] = d_.kg * f_
     hs["Z0"] = hs["Z0"] + base
     rl["Z0"] = rl["Z0"] + base
     zmap = {"Arranque": SLOT_ZONES[0], "Cuadrante 1": SLOT_ZONES[1], "Cuadrante 2": SLOT_ZONES[2],
@@ -873,16 +1263,20 @@ def _add_slot(res, rock, ex, o: ProdOptions, rows, order, scene, lg, outline, li
     for r in hs.drop(columns=["id"]).to_dict("records"):
         r["zona"] = zmap.get(r["zona"], "Slot: " + r["zona"].lower())
         r["grupo"] = int(r["grupo"]) - 20
-        if m == PROD_METHODS[2]:              # vista frontal del anillo: (y, z) a media altura
+        if m in ANILLO:              # vista frontal del anillo: (y, z) a media altura
             r["x"], r["y"] = r["Y0"], base + H / 2
         rows.append(r)
-    if m == PROD_METHODS[2]:
+    if m in ANILLO:
         rl["x"], rl["y"] = rl["Y0"], base + H / 2
     F = "0. Chimenea slot (cara libre inicial)"
     lg.add(F, "Chimenea slot", "a × b × H", f"{so2.a:.2f} × {so2.b:.2f} × {H:.1f}", "m",
-           f"en x = {xc:.2f} m; {'ensanchada de caja a caja' if widen else 'sin ensanche'}")
+           f"en x = {xc:.2f} m; {'ensanchada' if widen else 'sin ensanche'}")
     if widen:
-        lg.add(F, "Cámara slot (ensanche)", "—", f"{W:.1f} × {thick:.1f} m", "", "de caja a caja, previa a la producción")
+        lg.add(F, "Cámara slot (ensanche)", "—", f"{W:.1f} × {thick:.1f} m", "", "de caja a caja, previa a la producción" if W0 <= W + 0.05 else
+               f"solo el ancho de la galería; los primeros anillos abren hasta los {W0:.1f} m del tajeo")
+        if W0 > W + 0.05:
+            res.warnings.append(f"La cámara slot mide {W:.1f} m, el ancho de la galería, y el tajeo {W0:.1f} m. Los taladros laterales de los primeros anillos salen más confinados: "
+                                "dispáralos anillo por anillo, del centro hacia las cajas.")
     lg.add(F, "Cuele y voladura", "—", f"{so2.cut.split(' (')[0]} · {so2.blast}", "", "")
     lg.add(F, "Perforación", "—", f"{so2.direction} · {'ciega' if so2.blind else 'pasante'}", "",
            f"Ø {so2.D1_mm:.1f} mm cargados, {so2.NB} vacíos de {so2.D2_mm:.1f} mm")
@@ -896,28 +1290,30 @@ def _add_slot(res, rock, ex, o: ProdOptions, rows, order, scene, lg, outline, li
                          thick=thick, widen=widen, H=H)
     x0, x1 = -thick, 0.0
     cot = math.cos(math.radians(dip)) / math.sin(math.radians(dip)) if dip < 89.99 else 0.0
-    yA, yB = (-W / 2, W / 2) if widen else (-so2.a / 2, so2.a / 2)
+    yA, yB = (yc - W / 2, yc + W / 2) if widen else (yc - so2.a / 2, yc + so2.a / 2)
     shs = side * H * cot
     scene["slot_sec"] = [(yA, base + H), (yB, base + H), (yB - shs, base), (yA - shs, base), (yA, base + H)]
     if scene.get("drifts3d"):     # las galerías también cubren el tramo del slot
         scene["drifts3d"] = [(t[0], min(t[1], x0), *t[2:]) for t in scene["drifts3d"]]
-    scene["slot_box"] = (x0, x1, -W / 2 if widen else -so2.a / 2, W / 2 if widen else so2.a / 2, base, base + H)
-    if m != PROD_METHODS[2]:
+    if m == LARGOS:
+        scene.setdefault("lofts", []).append(([(x0 + kx * z, y, z) for y, z in scene["slot_sec"]], [(x1 + kx * z, y, z) for y, z in scene["slot_sec"]], "Chimenea / cámara slot (cara libre)", "#d62728", 0.16))
+    scene["slot_box"] = (x0, x1, yA, yB, base, base + H)
+    if m not in ANILLO:
         lines2d.append(([x0, x1, x1, x0, x0], [-W / 2, -W / 2, W / 2, W / 2, -W / 2] if widen else
                         [-so2.a / 2, -so2.a / 2, so2.a / 2, so2.a / 2, -so2.a / 2]))
     res.p["slot_plan"] = dict(holes=hs[["X0", "Y0", "zona"]].assign(zona=hs.zona.map(lambda z: zmap.get(z, z))),
-                              relief=rl[["X0", "Y0", "d_mm"]], box=(x0, x1, -W / 2, W / 2), width=W)
+                              relief=rl[["X0", "Y0", "d_mm"]], box=(x0, x1, yc - W / 2, yc + W / 2), width=W)
     return rl[["x", "y", "d_mm", "X0", "Y0", "Z0", "ux", "uy", "uz", "L"]].reset_index(drop=True), SLOT_ZONES + order
 
 
-DOMAIN_METHODS = PROD_METHODS[:8]
+DOMAIN_METHODS = [*PROD_METHODS[:8], LARGOS]
 
 
 def _domain_view(res, o, outline):
     """Cajas y líneas de sobrerotura en la vista 2D principal (planta de taladros paralelos o anillo)."""
     from .domains import domain_shapes
     dm = res.p["domains"]
-    if res.p.get("view_filter") or o.method in (PROD_METHODS[2], PROD_METHODS[5], PROD_METHODS[7]):
+    if res.p.get("view_filter") or o.method in (*ANILLO, PROD_METHODS[5], PROD_METHODS[7]):
         regs, obs = domain_shapes(dm, band=max(0.5, 0.12 * o.width), kz=res.p.get("kz_ring", 1.0))
     else:
         xs = [p[0] for p in outline] if outline else [0.0, o.length]
@@ -939,19 +1335,14 @@ def _domain_view(res, o, outline):
 def _parallel_drilling(res, o: ProdOptions, scene, lg):
     """Taladros paralelos desde una labor de perforación superior: ubicación de las labores, pivote del equipo
     sobre la prolongación del eje de cada taladro y verificación de que el carrusel quepa en la labor."""
-    ds = o.drill or DrillSetup()
+    ds = labor_paralelos(o)
     F_d = "2a. Labor de perforación y equipo"
     h = res.holes
     H = float(h.Z0.max())
     W = o.width
-    narrow = res.metodo == PROD_METHODS[1]
-    from dataclasses import replace as _rep
-    if ds.full_width:
-        ds = _rep(ds, kind="Rectangular", width=W + 0.4, n_drifts=1, drift_y=0.0)
-    ds = _rep(ds, n_drifts=1)                      # siempre una sola labor de perforación por nivel
     sec = ds.section()
     centers, span = [ds.drift_y], max(sec.floor_width - ds.car_w, 0.5)
-    lg.add(F_d, "Labor de perforación", "—", ("Cámara de ancho completo " if (o.drill and o.drill.full_width) else "")
+    lg.add(F_d, "Labor de perforación", "—", ("Corte superior de todo el ancho, " if ds.full_width else "")
            + f"{ds.kind.split(' (')[0]} {ds.width:.2f} × {ds.height:.2f} m", "",
            f"piso en la cota del techo del tajeo (z = {H:.1f} m)")
     lg.add(F_d, "N° de labores de perforación", "n", 1, "",
@@ -980,8 +1371,7 @@ def _parallel_drilling(res, o: ProdOptions, scene, lg):
     first = h[h.grupo == h[h.grupo >= 0].grupo.min()]
     if n_bad:
         res.warnings.append(f"{n_bad} taladro(s) quedan fuera del alcance del equipo: el carrusel no cabe en la labor "
-                            f"al alinear el pivote con el eje del taladro. Ensanche la labor, perfore desde una cámara de "
-                            f"ancho completo o cambie a taladros en abanico.")
+                            f"al alinear el pivote con el eje del taladro. Amplía la labor o el espacio para el equipo.")
     lg.add(F_d, "Taladros fuera del alcance del equipo", "—", n_bad, "", "carrusel centrado en el pivote fuera de la labor")
     if o.width > len(centers) * sec.floor_width + 1e-6:
         lg.add(F_d, "Ancho cubierto por las labores", "—", f"{len(centers) * sec.floor_width:.1f} de {o.width:.1f} m", "", "")
@@ -1026,7 +1416,7 @@ def _parallel_drilling(res, o: ProdOptions, scene, lg):
     x0, x1 = (scene["box"][0], scene["box"][1]) if scene.get("box") else (0.0, o.length)
     if scene.get("slot_box"):
         x0 = min(x0, scene["slot_box"][0])
-    nm0 = "Cámara de perforación (nivel superior)" if ds.full_width else "Galería de perforación (nivel superior)"
+    nm0 = "Corte superior de todo el ancho" if ds.full_width else "Galería de perforación (nivel superior)"
     scene["drifts3d"] = [(list(drifts[0].exterior.coords), x0, x1, nm0)] + \
         [(list(pg.exterior.coords), x0, x1, nm) for nm, pg in others]
     scene["stope_sec"] = stope

@@ -50,6 +50,7 @@ def _modelo(k, macizo_=None):
 def _roca(k, E0, nu, rho, ucs, sti, o):
     cp = math.sqrt(E0 * 1e9 * (1 - nu) / (1 + nu) / (1 - 2 * nu) / rho / 1000)
     st.caption(f"Roca del modelo: E {E0:.0f} GPa, ν {nu:.2f}, {rho:.2f} t/m³, σci {ucs:.0f} MPa y σt {sti:.1f} MPa. La onda P viaja a {_mil(cp)} m/s.")
+    macizo.enlace()
     return dict(E=E0, nu=nu, rho=rho, ucs=ucs, st=sti * getattr(o, "fst", 1.), dif=o.dif, difc=o.difc, var=o.var), cp
 
 
@@ -70,7 +71,8 @@ def _correr(k, firma, armar, ventana, planos, o, fotos):
             b.progress(min(q, 1.), f"Calculando: {100 * q:.0f} %. Quedan cerca de {max(dt / max(q, .01) * (1 - q), 1):.0f} s.")
         s = fem.volar(m, C, ventana, planos(m), fotos=fotos, vmin=o.vmin, avance=avance, junta=ventana)
         b.empty()
-        r = ss[f"_fem_{k}"] = N(firma=f, s=s, x=x, tipo=m.tipo.copy(), D=np.where(m.tipo == fem.VACIO, 0, m.D), pico=np.sqrt(m.v_elem(m.pico[..., None])[..., 0]), o=m.o, h=m.h, dt=m.dt, dentro=getattr(m, "dentro", None),
+        g_ = getattr(m, "giro", np.eye(3)), getattr(m, "origen", np.zeros(3))
+        r = ss[f"_fem_{k}"] = N(firma=f, giro=g_, cargas=[(np.array(q["a"]), np.array(q["b"]), float(q["t"]), q.get("id", 0)) for q in C], s=s, x=x, tipo=m.tipo.copy(), D=np.where(m.tipo == fem.VACIO, 0, m.D), pico=np.sqrt(m.v_elem(m.pico[..., None])[..., 0]), o=m.o, h=m.h, dt=m.dt, dentro=getattr(m, "dentro", None),
                                 proy=getattr(m, "proy", None), W=getattr(m, "W", None), vol_dis=getattr(m, "vol_dis", None), seg=time.time() - t0, n=int(np.prod(m.forma)), C=len(C))
     if r is None:
         st.info("Pulsa **Simular** para resolver el modelo con el diseño actual.")
@@ -126,8 +128,8 @@ def gif(s, i, campo, tope):
     return b.getvalue()
 
 
-def _caras(vacio, h, o, k):
-    """Caras entre el hueco final y la roca, con el daño de la roca que queda detrás."""
+def _caras(vacio, h, o, k, hueco=False):
+    """Caras entre el hueco final y la roca, con el valor de k en la roca que queda detrás o, con hueco=True, en el hueco."""
     V, T, I = [], [], []
     for e in range(3):
         for sg in (0, 1):
@@ -139,7 +141,7 @@ def _caras(vacio, h, o, k):
             if not len(c):
                 continue
             r = c.copy()
-            r[:, e] += 1 if sg else 0
+            r[:, e] += 1 if bool(sg) != hueco else 0
             I.append(k[tuple(r.T)])
             p = c.astype(float)
             p[:, e] += 1
@@ -175,6 +177,108 @@ def hueco3d(r, vacio, x, y, z, lineas=(), alto=640, ojo=(1.4, -1.6, .8)):
     for L, col, n in lineas:
         E.tramos(f, L, col, 4, n)
     return f
+
+
+PAGINA = dict(f="el frente", z="la labor", j="el tajeo", t="el banco")
+_TURBO = [[0, "#c9c5bd"], [.0199, "#c9c5bd"], [.02, "#30123b"], [.16, "#4686fb"], [.33, "#1ae4b6"], [.5, "#a2fc3c"], [.67, "#faba39"], [.84, "#e4460a"], [1, "#7a0403"]]
+
+
+def _orden(r):
+    """Salida (1, 2, …) en que se vació cada elemento; 0 si ya era hueco y 999 si queda roca."""
+    n, f = int(np.prod(r.tipo.shape)), r.tipo.shape
+    o = np.full(f, 999, np.int16)
+    for i in range(len(r.s.vacios) - 1, -1, -1):
+        o[np.unpackbits(r.s.vacios[i], count=n).reshape(f).astype(bool)] = i
+    return o
+
+
+def _reducir(o, k):
+    """Junta bloques de k elementos: hueco si lo está al menos la mitad, con la salida más frecuente (mediana)."""
+    n = [q // k for q in o.shape]
+    b = o[:n[0] * k, :n[1] * k, :n[2] * k].reshape(n[0], k, n[1], k, n[2], k).transpose(0, 2, 4, 1, 3, 5).reshape(*n, -1)
+    return np.sort(b, -1)[..., b.shape[-1] // 2 - 1]
+
+
+def malla3d(k, r, ejes, cuerpos=(), otros=(), giro=None, ojo=(1.5, -1.6, .8), lineas=()):
+    """Todo el espacio de la malla en 3D, salida por salida: taladros por disparar, los que detonan y el hueco que se abre.
+    cuerpos: contornos del diseño [(p, q)]; otros: taladros que no se simulan [(p, q)], en ejes de la labor."""
+    R, o0 = giro or r.giro
+    lab = lambda V: np.asarray(V, float) @ R + o0
+    O, h, k_ = _orden(r), r.h, 1
+    while True:
+        Q = O if k_ == 1 else _reducir(O, k_)
+        q = _caras(Q < 999, h * k_, r.o, Q, True)
+        if q is None or len(q[1]) < 26000 or k_ > 3:
+            break
+        k_ += 1
+    G = [(i + 1, x) for i, x in enumerate(r.s.salidas)]
+    j = sorted({0, *np.unique(np.linspace(1, len(G), min(len(G), 14)).astype(int)).tolist()})
+    fin = [x.t for _, x in G] + [1e9]
+    P = [(lab(a), lab(b), next(i for i in range(len(G), 0, -1) if t >= fin[i - 1] - 1e-9)) for a, b, t, _ in r.cargas]
+    seg = lambda L: [np.round([v for p, q in L for v in (p[e], q[e], np.nan)] or [np.nan], 2) for e in range(3)]
+
+    def cuadro(n):
+        c = _caras(Q <= n, h * k_, r.o, Q, True)
+        ant = j[j.index(n) - 1] if n else 0
+        t = []
+        if c:
+            V, F, I = c
+            V, inv = np.unique(np.round(lab(V), 2), axis=0, return_inverse=True)
+            F = inv.reshape(-1)[F].astype(np.int32)
+            t.append(go.Mesh3d(x=V[:, 0].astype(np.float32), y=V[:, 1].astype(np.float32), z=V[:, 2].astype(np.float32), i=F[:, 0], j=F[:, 1], k=F[:, 2], intensity=I.astype(np.int16), intensitymode="cell", colorscale=_TURBO, cmin=0,
+                               cmax=max(len(G), 2), flatshading=True, colorbar=dict(title="Salida", thickness=12, len=.55), lighting=dict(ambient=.65, diffuse=.7, specular=.05), hoverinfo="skip", name="Hueco"))
+        else:
+            t.append(go.Mesh3d(x=[], y=[], z=[]))
+        for L, col, an, nm in (([(a, b) for a, b, q_ in P if q_ > n], "#1f6fb2", 4, "Por disparar"), ([(a, b) for a, b, q_ in P if ant < q_ <= n], "#e4460a", 9, "Detonan"), ([(a, b) for a, b, q_ in P if q_ <= ant], "#8d8d8d", 1.5, "Ya disparados")):
+            x, y, z = seg(L)
+            t.append(go.Scatter3d(x=x, y=y, z=z, mode="lines", line=dict(color=col, width=an), name=nm, hoverinfo="skip"))
+        return t
+    f = E.nueva(720, *ejes, ojo, id=f"malla_{k}")
+    f.add_traces(cuadro(j[-1]))
+    E.tramos(f, list(cuerpos), "#333333", 3, "Diseño completo")
+    E.tramos(f, list(otros), "#b9b2a6", 1.5, "Taladros que no se simulan")
+    for L, col, nm in lineas:
+        E.tramos(f, L, col, 4, nm)
+    nom = lambda n: "Antes" if not n else f"Salida {n} de {len(G)} · {G[n - 1][1].t * 1000:.0f} ms"
+    f.frames = [go.Frame(data=cuadro(n), name=str(n), traces=[0, 1, 2, 3]) for n in j]
+    A = np.vstack([v for t in f.data for v in [np.c_[np.asarray(t.x, float), np.asarray(t.y, float), np.asarray(t.z, float)]] if len(v)])
+    lo, hi = np.nanmin(A, 0), np.nanmax(A, 0)
+    d = np.maximum(hi - lo, .5)
+    a = d / d.max() * 1.35
+    esc = dict(mode="immediate", frame=dict(duration=0, redraw=True), transition=dict(duration=0))
+    f.update_layout(scene=dict(aspectmode="manual", aspectratio=dict(x=max(a[0], .25), y=max(a[1], .25), z=max(a[2], .25)), xaxis_range=[lo[0], hi[0]], yaxis_range=[lo[1], hi[1]], zaxis_range=[lo[2], hi[2]]),
+                    updatemenus=[dict(type="buttons", direction="left", x=0, y=1.06, xanchor="left", yanchor="top", buttons=[
+                        dict(label="▶ Disparar", method="animate", args=[[str(n) for n in j], dict(frame=dict(duration=650, redraw=True), transition=dict(duration=0))]), dict(label="❚❚", method="animate", args=[[None], esc])])],
+                    sliders=[dict(active=len(j) - 1, x=.02, len=.96, y=-.07, currentvalue=dict(prefix="", xanchor="right"), steps=[dict(args=[[str(n)], esc], label=nom(n), method="animate") for n in j])])
+    st.plotly_chart(f, width="stretch", key=f"fe_m3_{k}", config=E.CFG)
+    st.caption(f"Pulsa **▶ Disparar** o mueve el control. El color del hueco dice qué salida sacó esa roca; el gris ya estaba abierto. Se ve todo {PAGINA[k]}" + (
+        f", con el dibujo agrupado en bloques de {100 * h * k_:.0f} cm para que cargue rápido." if k_ > 1 else f", en elementos de {100 * h:.0f} cm."))
+
+
+def _prisma(A, B):
+    """Aristas entre dos contornos cerrados con los mismos puntos."""
+    A, B = [np.asarray(q, float) for q in (A, B)]
+    A, B = (q[:-1] if np.allclose(q[0], q[-1]) else q for q in (A, B))
+    n = len(A)
+    return [s for i in range(n) for s in ((A[i], A[(i + 1) % n]), (B[i], B[(i + 1) % n]), *(((A[i], B[i]),) if n <= 8 or i % max(1, n // 8) == 0 else ()))]
+
+
+def _caja(x0, x1, y0, y1, z0, z1):
+    f = lambda x: [(x, y0, z0), (x, y1, z0), (x, y1, z1), (x, y0, z1)]
+    return _prisma(f(x0), f(x1))
+
+
+SEG = 3.8e-8                                                     # s por elemento y paso, medido en dos núcleos
+
+
+def _cuanto(vol, h, vp, tiempos, ven):
+    """Aviso del tiempo de cálculo, antes de simular."""
+    n = vol / h ** 3
+    dur = sum(g[-1] - g[0] + ven for g in fem.salidas(list(fem.tandas(tiempos, ven, ven).values()), ven))
+    s = n * dur / (.37 * h / vp) * SEG + 10
+    st.caption(f"Unos {_mil(round(n, -3))} elementos de {100 * h:.0f} cm. El cálculo tarda cerca de " + (f"{s:.0f} s" if s < 90 else f"{s / 60:.0f} min") + " en un servidor de dos núcleos.")
+    if s > 600:
+        st.warning("Es una corrida larga: usa la malla rápida, menos tiempo por salida o simula solo unas filas.")
 
 
 def _pila(k, r, techo, simetria, ejes, maximo):
@@ -226,7 +330,8 @@ def _curva(k, r, F, rqd, ref=None, xp=None, cebo=False):
     modo = c[0].selectbox("Fracturas naturales", op, index=1 if k in ("p", "j") else 0, key=f"fe_fn_{k}", help="Cortan los fragmentos de la voladura. Con familias usa su orientación y separación; con RQD estima cuántas hay por metro; con el bloque natural, a partir del tamaño medio que ves en la cara.")
     lam = fem.fracturas_familias(F) if modo == op[0] and F else 0.
     if modo == "RQD":
-        q = c[1].number_input("RQD (%)", 10., 99., float(min(max(rqd, 10), 99)), 1., key=f"fe_rq_{k}")
+        q = float(min(max(rqd, 10), 99))
+        c[1].metric("RQD (%)", f"{q:.0f}", help="Viene de Macizo rocoso.")
         lam = fem.fracturas_rqd(q)
     if modo == "Bloque natural":
         lam = fem.fracturas_bloque(c[1].number_input("Bloque natural medio (m)", .05, 10., 1., .05, key=f"fe_bn_{k}"))
@@ -349,7 +454,7 @@ def frentes():
             st.error(f"No se pudo armar la secuencia: {x}. Calcúlala en «Malla y voladura», pestaña Secuenciamiento.")
             return
     T = {int(i): float(t) / 1000 for i, t in zip(seq.id, seq.t_ms) if i in set(H.id)}
-    m = macizo.datos()
+    m = macizo.actual()
     st.markdown(f"**{d['metodo']}** · {len(H)} taladros · {H.kg.sum():.0f} kg · {len(set(T.values()))} salidas")
     if not propia:
         st.info("Aún no calculas la secuencia, así que se usa una automática. Para simular la tuya, calcúlala en «Malla y voladura», pestaña Secuenciamiento.")
@@ -379,8 +484,8 @@ def frentes():
             st.warning("El ANFO no resiste el agua: con taladros mojados puede no detonar. Usa emulsión.")
     previo = (sv * 1e6, kh * sv * 1e6, kh * sv * 1e6) if pre and sv > 0 else None
     o = _modelo("f")
-    roca, _ = _roca("f", m["e"], m["nu"], m["gamma"], m["ucs"], macizo.sigma_t(), o)
-    macizo.aviso_q()
+    roca, _ = _roca("f", m["e"], m["nu"], m["gamma"], m["ucs"], macizo.sigma_t(m), o)
+    macizo.aviso_q(m)
     fal = [dict(n=frente.normal_labor(f["d"], f["a"], m["rumbo"]), p=(f["x"], f["y"], f["z"]), e=f["e"], r=f["r"], nom=f["n"]) for f in F] if con else []
     h = MALLAS[mal][0]
     y0 = float((H.uy * H.L).median()) / 2
@@ -406,7 +511,9 @@ def frentes():
     P = x.contorno
     cie = [*map(tuple, P), tuple(P[0])]
     lin = {0: [(cie, "#1f6fb2", "solid", "Proyecto")], 1: [([(0, P[:, 1].min()), (x.L, P[:, 1].min()), (x.L, P[:, 1].max()), (0, P[:, 1].max()), (0, P[:, 1].min())], "#1f6fb2", "solid", "Proyecto")]}
-    a, b, g_, c_, d_ = st.tabs(["Animación", "Perfil que queda (3D)", "Fragmentos", "Proyección y pila", "Salidas y daño"])
+    m_, a, b, g_, c_, d_ = st.tabs(["Toda la malla (3D)", "Animación", "Perfil que queda (3D)", "Fragmentos", "Proyección y pila", "Salidas y daño"])
+    with m_:
+        malla3d("f", r, ("x (m)", "Hacia adentro (m)", "z (m)"), _prisma([(p[0], 0, p[1]) for p in P], [(p[0], x.L, p[1]) for p in P]), ojo=(1.1, -1.7, .7))
     with a:
         _resultado("f", r, {f"Paralela al frente, a {x.y0:.1f} m": 0, "Por el eje de la labor": 1}, {0: ("x (m)", "z (m)"), 1: ("Hacia adentro (m)", "z (m)")}, lin, None)
     with b:
@@ -437,11 +544,15 @@ def frentes():
 
 
 # ================================================================ CHIMENEAS, PIQUES Y PRODUCCIÓN
-def _secuencia(d, H, filas=False):
+def _ejes_taladros(H):
+    return [((q.X0, q.Y0, q.Z0), (q.X0 + q.ux * q.L, q.Y0 + q.uy * q.L, q.Z0 + q.uz * q.L)) for q in H.itertuples()]
+
+
+def _secuencia(d, H, filas=False, entero=False):
     """Tiempos de salida (s): los tuyos si ya los calculaste para este diseño; si no, una secuencia automática. Con varios disparos, solo el primero."""
     seq = ss.get("seq") if ss.get("seq_sig") == d["sig"] else None
-    propia = seq is not None
-    if "disparo" in H and H.disparo.nunique() > 1:
+    propia = seq is not None and (not entero or set(H.id) <= set(seq.id))
+    if "disparo" in H and H.disparo.nunique() > 1 and not entero:
         H = H[H.disparo == H.disparo.min()]
         st.caption("El diseño tiene varios disparos: se simula el primero.")
     if not propia:
@@ -453,18 +564,21 @@ def _secuencia(d, H, filas=False):
             st.stop()
         st.info("Aún no calculas la secuencia, así que se usa una automática. Para simular la tuya, calcúlala en «Malla y voladura», pestaña Secuenciamiento.")
     T = {int(i): float(t) / 1000 for i, t in zip(seq.id, seq.t_ms)}
+    if "disparo" in seq and seq.disparo.nunique() > 1:             # disparos distintos: uno tras otro
+        paso = max(T.values()) + .1
+        T = {int(i): T[int(i)] + paso * (int(k) - 1) for i, k in zip(seq.id, seq.disparo)}
     return H[H.id.isin(T)], T
 
 
-def _entorno(k, d, h_min):
+def _entorno(k, d, h_min, insitu=True):
     """Fallas, esfuerzos in situ, agua y juntas en los ejes de la labor."""
     from comun import labor_ui
-    m, M_ = macizo.datos(), d["marco"]
+    m, M_ = macizo.actual(0 if k == "j" else None), d["marco"]
     F = labor_ui.fallas(d["clave"])
     fam = [f for f in estructuras.familias() if f.get("espaciamiento")]
     with st.expander("Esfuerzos in situ, agua, juntas y fallas", expanded=False):
         c = st.columns(3)
-        pre = c[0].toggle("Esfuerzos in situ", value=True, key=f"fe_is_{k}")
+        pre = c[0].toggle("Esfuerzos in situ", value=insitu, key=f"fe_is_{k}{int(insitu)}")
         prof, kh = macizo.campo(c[1], "prof"), macizo.campo(c[2], "k")
         c = st.columns(4)
         ag = c[0].number_input("Agua sobre el nivel más bajo (m)", 0., 1000., 0., 5., key=f"fe_ag_{k}")
@@ -473,7 +587,9 @@ def _entorno(k, d, h_min):
         con = c[3].toggle(f"Fallas ({len(F)})", value=bool(F), disabled=not F, key=f"fe_fa_{k}", help="Las que ubicaste en «Malla y voladura», pestaña de fallas de esta labor.")
         sv = m["gamma"] * 9.81 * prof / 1000
         if pre:
-            st.caption(f"Vertical {sv:.1f} MPa y horizontal {kh * sv:.1f} MPa. Más confinamiento hace más difícil romper: compruébalo apagándolo." + (" En taladros inclinados se omite el esfuerzo cortante que aparece al girar los ejes." if abs(M_.giro) > .01 else ""))
+            st.caption(f"Vertical {sv:.1f} MPa y horizontal {kh * sv:.1f} MPa. Más confinamiento hace más difícil romper: compruébalo apagándolo. Contraste con el modelo de una labor de 4.2 × 3.5 m a 800 m (Hong y otros, 2023): al subir el esfuerzo horizontal de 20 a 40 MPa, el daño del hastial crece 25 % (allí, 22 a 24 %) y el del techo baja 36 % (allí, 21 a 31 %)." + (" En taladros inclinados se omite el esfuerzo cortante que aparece al girar los ejes." if abs(M_.giro) > .01 else ""))
+        if pre and not insitu:
+            st.warning("Con varias salidas seguidas, el modelo suelta de golpe la tensión de las cajas y exagera su rotura: en una prueba pasó de 0.3 a más de 2 m. Para ver el efecto de los esfuerzos simula una sola fila: ahí sí coincide con lo publicado.")
         jf = [dict(n=M_.normal(q["dip"], q["dipdir"]), s=float(q["espaciamiento"]), largo=q.get("persistencia") or 0., nom=q["nombre"]) for q in fam]
         if cj:
             _juntas(jf, h_min, 0)
@@ -509,19 +625,26 @@ def pozos():
     H, T = _secuencia(d, d["holes"])
     crater = "ráter" in d["metodo"]
     st.markdown(f"**{d['clave']} · {d['metodo']}** · {len(H)} taladros · {len(set(T.values()))} salidas")
+    zz = [abs(q_.Z0 + q_.uz * v) for q_ in H.itertuples() for g in q_.cargas for v in g[:2]]
+    largo = max(zz) > fem.TRAMO + 1
+    entero = largo and st.radio("Qué se simula", ["Toda la malla", f"Solo {fem.TRAMO:.0f} m, con más detalle"], horizontal=True, key="fe_en_z").startswith("Toda")
     c = st.columns(2)
     mal = c[0].selectbox("Malla de elementos", list(MALLAS), index=1, key="fe_ma_z", help="Elementos de 20, 15 o 10 cm. En chimeneas de menos de 2.5 m conviene la fina.")
     ven = c[1].number_input("Tiempo que se calcula tras cada salida (ms)", 2., 30., 15. if crater else 10., 1., key=f"fe_ve_z{int(crater)}", help="Entre 5 y 10 ms, la roca arrancada cambia de 5 a 10 puntos.") / 1000
     h = MALLAS[mal][0]
-    m, jf, kw, fk = _entorno("z", d, h)
+    if entero:
+        a_ = np.ptp(np.array(d["contorno"], float), axis=0) + 3
+        h = max(h, (float(a_[0] * a_[1] * (max(zz) + 1.6)) / CELDAS[mal]) ** (1 / 3))
+        _cuanto(float(a_[0] * a_[1] * (max(zz) + 1.6)), h, 4500., list(T.values()), ven)
+    m, jf, kw, fk = _entorno("z", d, h, not entero)
     o = _modelo("z", .7 if crater else 1.)
-    roca, _ = _roca("z", m["e"], m["nu"], m["gamma"], m["ucs"], macizo.sigma_t(), o)
-    macizo.aviso_q()
-    firma = (d["sig"], sorted(T.items()), mal, ven, sorted(o.__dict__.items()), roca, fk, [tuple(map(tuple, q)) for q in H.cargas], str(d["marco"]))
+    roca, _ = _roca("z", m["e"], m["nu"], m["gamma"], m["ucs"], macizo.sigma_t(m), o)
+    macizo.aviso_q(m)
+    firma = (d["sig"], sorted(T.items()), mal, ven, entero, sorted(o.__dict__.items()), roca, fk, [tuple(map(tuple, q)) for q in H.cargas], str(d["marco"]))
     D = dict(d, holes=H)
 
     def armar():
-        mo, C, x = fem.caso_pozo(D, T, roca, h, factor=o.factor, cebo_boca=d["boca"], **kw)
+        mo, C, x = fem.caso_pozo(D, T, roca, h, entero=entero, factor=o.factor, cebo_boca=d["boca"], **kw)
         x.con = mo.proy.copy()
         return mo, C, x
 
@@ -549,7 +672,10 @@ def pozos():
     cie = [*map(tuple, P), tuple(P[0])]
     ax, bx = P[:, 0].min(), P[:, 0].max()
     lin = {0: [(cie, "#1f6fb2", "solid", "Proyecto")], 1: [([(ax, 0), (ax, s * x.L), (bx, s * x.L), (bx, 0), (ax, 0)], "#1f6fb2", "solid", "Proyecto")]}
-    a, b, g_, d_ = st.tabs(["Animación", "Hueco que queda (3D)", "Fragmentos", "Salidas y daño"])
+    m_, a, b, g_, d_ = st.tabs(["Toda la malla (3D)", "Animación", "Hueco que queda (3D)", "Fragmentos", "Salidas y daño"])
+    with m_:
+        zf = s * max(max(zz), x.L)
+        malla3d("z", r, ("x (m)", "y (m)", "z (m)"), _prisma([(p[0], p[1], 0) for p in P], [(p[0], p[1], zf) for p in P]), _ejes_taladros(H) if x.corto else ())
     with a:
         _resultado("z", r, {"Sección": 0, "Corte por el eje": 1}, {0: ("x (m)", "y (m)"), 1: ("x (m)", "z (m)")}, lin, None)
     with b:
@@ -573,7 +699,7 @@ QUE = dict(abanico="Anillos completos, con la abertura real del abanico y la gal
 
 def tajeos():
     st.title("Elementos finitos en producción", anchor=False)
-    st.caption("Simula las primeras filas o anillos del tajeo con tus taladros reales: fragmentos, roca que no sale y rotura de las cajas.")
+    st.caption("Simula el tajeo completo o sus primeras filas con tus taladros reales: fragmentos, roca que no sale y rotura de las cajas.")
     d = ss.get("_fem_taj")
     if not d:
         st.info("Abre primero «Malla y voladura» con un diseño de **Producción**. Sirve para taladros largos, vetas angostas, abanico, VCR, cámaras y pilares, y corte y relleno.")
@@ -582,7 +708,11 @@ def tajeos():
     me, H = d["metodo"], d["holes"]
     abanico, crater = "abanico" in me, me.startswith("VCR")
     st.markdown(f"**{me}**")
-    H, T = _secuencia(d, H, not crater)
+    que = st.radio("Qué se simula", ["Toda la malla", "Solo unas filas, con más detalle"], horizontal=True, key="fe_en_j", help="La malla completa muestra cómo se abre todo el tajeo. Con pocas filas los elementos son más chicos: úsala para la fragmentación y la rotura de cajas.")
+    entero = que.startswith("Toda")
+    if entero and "todos" in d:
+        H = d["todos"]
+    H, T = _secuencia(d, H, not crater, entero)
     from core.produccion import burden_por_confinamiento, confinamiento
     w_, q_ = d["sc"]["box"][3] - d["sc"]["box"][2], float(H.q.median()) if "q" in H else 0.
     K_ = confinamiento(w_, float(H.B.median()), q_) if q_ > 0 and not crater else 1.
@@ -590,18 +720,34 @@ def tajeos():
         st.warning(f"Confinamiento: con {w_:.1f} m de ancho y burden de {H.B.median():.2f} m, " + (f"las cajas reducen el cráter {K_:.1f} veces. " if math.isfinite(K_) else "la carga por metro no alcanza a formar cráter. ") +
                    f"El gráfico de An y otros (2018), escalado a tu carga, admite hasta {burden_por_confinamiento(w_, q_):.2f} m.")
     c = st.columns(3)
-    n = c[0].number_input("Anillos" if abanico else "Filas a lo largo" if crater else "Filas", 1, 4, 1 if abanico else 3 if crater else 2, key=f"fe_fi_{int(abanico)}{int(crater)}")
+    nf = len(set(H.X0.round(3))) if crater else len(set(H.grupo[~H.zona.str.startswith("Recorte") & (H.zona != "Zapatera")]))
+    if entero:
+        n = nf
+        c[0].metric("Anillos" if abanico else "Filas", nf)
+    else:
+        n = c[0].number_input("Anillos" if abanico else "Filas a lo largo" if crater else "Filas", 1, 4, 1 if abanico else 3 if crater else 2, key=f"fe_fi_{int(abanico)}{int(crater)}")
     mal = c[1].selectbox("Malla de elementos", list(CELDAS), index=1, key="fe_ma_j", help="Unos 40, 90 o 250 mil elementos. Con la fina, un abanico tarda cerca de 3 minutos o más.")
     ven = c[2].number_input("Tiempo que se calcula tras cada salida (ms)", 10., 60., 20., 5., key="fe_ve_j", help="Con 10 ms, parte de la roca que solo vibra se cuenta como suelta y la rotura de cajas sale exagerada. Las salidas separadas por menos de este tiempo se resuelven juntas.") / 1000
-    m, jf, kw, fk = _entorno("j", d, .2)
+    x0_, x1_, y0_, y1_, z0_, z1_ = d["sc"]["box"]
+    rebanada = not abanico and not crater and float(H.L.median()) > 9
+    if entero and rebanada:
+        st.caption("Los taladros miden más de 9 m: se simula una rebanada a media altura con todas las filas.")
+    if entero and not rebanada:
+        B_ = float(H.B.median())
+        vol = (min(x1_ - x0_, nf * B_) + 2.5 * B_) * (y1_ - y0_ + 3.6) * ((z1_ - z0_ + 3.6) if not crater else 4 * B_)
+        h_ = min((vol / CELDAS[mal]) ** (1 / 3), B_ / (5. if crater else 2.5))
+        _cuanto(vol, h_, 4500., [T[i] for i in H.id], ven)
+        if h_ > B_ / 3.9:
+            st.caption(f"Con {B_ / h_:.1f} elementos por burden, esta malla muestra qué sale y qué queda, pero no afina los fragmentos ni la rotura de cajas. Para eso, simula solo unas filas o usa la malla fina.")
+    m, jf, kw, fk = _entorno("j", d, .2, crater or not entero and n == 1)
     o = _modelo("j", .7 if crater else 1.)
-    roca, _ = _roca("j", m["e"], m["nu"], m["gamma"], m["ucs"], macizo.sigma_t(), o)
-    macizo.aviso_q()
-    firma = (d["sig"], sorted(T.items()), mal, ven, n, sorted(o.__dict__.items()), roca, fk, [tuple(map(tuple, q)) for q in H.cargas], str(d["marco"]))
+    roca, _ = _roca("j", m["e"], m["nu"], m["gamma"], m["ucs"], macizo.sigma_t(m), o)
+    macizo.aviso_q(m)
+    firma = (d["sig"], sorted(T.items()), mal, ven, n, entero, sorted(o.__dict__.items()), roca, fk, [tuple(map(tuple, q)) for q in H.cargas], str(d["marco"]))
     D = dict(d, holes=H)
 
     def armar():
-        mo, C, x = fem.caso_tajeo(D, T, roca, int(n), CELDAS[mal], factor=o.factor, cebo_boca=d["boca"], **kw)
+        mo, C, x = fem.caso_tajeo(D, T, roca, int(n), CELDAS[mal], partes=2.5 if entero else 4., factor=o.factor, cebo_boca=d["boca"], **kw)
         x.con, x.kg = mo.proy.copy(), sum(q["q"] * float(np.linalg.norm(q["b"] - q["a"])) for q in C)
         return mo, C, x
 
@@ -619,7 +765,11 @@ def tajeos():
     dil = sum(q[1] for q in Z.values()) / max(x.y[1] - x.y[0], .1)
     st.header("Resultado", anchor=False)
     st.caption(QUE[x.tipo])
-    metric_row([("Roca del proyecto arrancada", f"{100 * arr:.0f} %"), ("Factor de carga simulado", f"{x.kg / x.vol:.2f} kg/m³"), ("Sobrerotura de cajas", f"{100 * max(q[1] for q in Z.values()):.0f} cm"), ("Dilución por voladura", f"{100 * dil:.0f} %")])
+    if entero:
+        metric_row([("Roca del proyecto arrancada", f"{100 * arr:.0f} %"), ("Factor de carga simulado", f"{x.kg / x.vol:.2f} kg/m³"), ("Tandas resueltas", len(r.s.salidas)), ("Elementos por burden", f"{x.B / r.h:.1f}")])
+        st.caption("Con la malla completa los elementos son grandes: sirve para ver qué sale y qué queda, no para medir la rotura de cajas ni afinar los fragmentos. Para eso, simula solo unas filas.")
+    else:
+        metric_row([("Roca del proyecto arrancada", f"{100 * arr:.0f} %"), ("Factor de carga simulado", f"{x.kg / x.vol:.2f} kg/m³"), ("Sobrerotura de cajas", f"{100 * max(q[1] for q in Z.values()):.0f} cm"), ("Dilución por voladura", f"{100 * dil:.0f} %")])
     ancho = x.y[1] - x.y[0]
     if arr < .7:
         st.warning("Queda buena parte de la roca sin arrancar. " + (f"El tajeo mide {ancho:.1f} m de ancho y el burden {x.B:.2f} m: las cajas confinan la voladura. Dos estudios de vetas angostas usan burdens de 0.55 a 0.8 m; prueba con uno menor o con más carga."
@@ -634,7 +784,13 @@ def tajeos():
         pl, ejes, lin = {"De caja a caja": 0, "A lo largo del tajeo": 1}, {0: (ej[1], ej[2]), 1: (ej[0], ej[2])}, {0: caja(y0, y1, z0, z1), 1: caja(x0, x1, z0, z1)}
     else:
         pl, ejes, lin = {"Transversal a los taladros": 0, "A lo largo de los taladros": 1}, {0: (ej[0], ej[1]), 1: (ej[0], ej[2])}, {0: caja(x0, x1, y0, y1), 1: caja(x0, x1, z0, z1)}
-    a, b, g_, d_ = st.tabs(["Animación", "Hueco que queda (3D)", "Fragmentos", "Salidas y cajas"])
+    m_, a, b, g_, d_ = st.tabs(["Toda la malla (3D)", "Animación", "Hueco que queda (3D)", "Fragmentos", "Salidas y cajas"])
+    with m_:
+        sc = d["sc"]
+        cu = [q for l in sc.get("lofts") or [] for q in _prisma(l[0], l[1])] or (_prisma([(sc["box"][0], *q) for q in sc["stope_sec"]], [(sc["box"][1], *q) for q in sc["stope_sec"]]) if sc.get("stope_sec") else _caja(*sc["box"]))
+        ga = [q for g in sc.get("drifts3d") or [] for q in _prisma([(g[1], *p) for p in g[0]], [(g[2], *p) for p in g[0]])]
+        tod, hechos = d.get("todos", H), {c[3] for c in r.cargas}
+        malla3d("j", r, ("Avance (m)", "Ancho (m)", "Altura (m)"), cu, _ejes_taladros(tod[~tod.id.isin(hechos)]) if not rebanada or not entero else _ejes_taladros(tod), ojo=(1.5, -1.7, .7), lineas=[(ga, "#5b8f3a", "Galerías")] if ga else ())
     with a:
         _resultado("j", r, pl, ejes, lin, None)
     with b:
@@ -643,6 +799,8 @@ def tajeos():
         _curva("j", r, jf, m.get("rqd", 75), _referencia(d))
     with d_:
         _tabla_salidas(r)
+        if entero:
+            st.caption("Rotura de cajas con elementos grandes: solo orientativa, suele salir de más.")
         st.dataframe([{"Caja": k, "Sobrerotura media (m)": round(q[1], 2), "Sobrerotura, percentil 90 (m)": round(q[0], 2), "Roca agrietada (m)": round(q[2], 1)} for k, q in Z.items()], hide_index=True, width="stretch")
         st.caption("Los lados se cuentan mirando en el sentido de avance del dibujo. Es solo la rotura por la voladura: no incluye lo que se cae después por la altura y el tiempo abierto del tajeo; para eso usa el gráfico de estabilidad de Mathews. "
                    "Las cajas se simulan con la misma roca que el mineral.")
@@ -694,14 +852,20 @@ def taludes():
         return
     p = R.p
     st.markdown(f"Banco de {p.H:g} m · malla {p.B:g} × {p.S:g} m · Ø {p.D:g} mm · {p.nf} filas · {R.t.Q:.0f} kg por taladro" + (f" · precorte de {len(R.pc)} taladros" if R.pc else ""))
+    entero = st.radio("Qué se simula", ["Toda la malla", "Una franja, con más detalle"], horizontal=True, key="fe_en_t", help="La malla completa muestra todo el banco con sus salidas. La franja usa elementos más chicos: úsala para la fragmentación, los repiés y el daño a la pared.").startswith("Toda")
     c = st.columns(4)
-    mal = c[0].selectbox("Malla de elementos", list(MALLAS), index=1, key="fe_ma_t", help="Elementos de 45, 33 o 25 cm para bancos de 10 a 15 m; crecen con la altura del banco.")
-    fi = c[1].number_input("Filas", 1, int(p.nf), min(int(p.nf), 3), key="fe_fi_t")
-    fr = c[2].selectbox("Ancho de la franja", [1, 2, 3], format_func=lambda k: f"{k} espaciamiento{'s' if k > 1 else ''}", key="fe_fr_t", help="Se simula una franja del centro, entre dos planos de simetría. Con más espaciamientos se ven los retardos entre taladros.")
+    mal = c[0].selectbox("Malla de elementos", list(MALLAS), index=1, key="fe_ma_t", help="En la franja, elementos de 45, 33 o 25 cm para bancos de 10 a 15 m; crecen con la altura del banco. En la malla completa, unos 40, 90 o 250 mil elementos.")
+    if entero:
+        fi, fr = int(p.nf), int(p.nt)
+        c[1].metric("Filas", fi)
+        c[2].metric("Taladros por fila", fr)
+    else:
+        fi = c[1].number_input("Filas", 1, int(p.nf), min(int(p.nf), 3), key="fe_fi_t")
+        fr = c[2].selectbox("Ancho de la franja", [1, 2, 3], format_func=lambda k: f"{k} espaciamiento{'s' if k > 1 else ''}", key="fe_fr_t", help="Se simula una franja del centro, entre dos planos de simetría. Con más espaciamientos se ven los retardos entre taladros.")
     ven = c[3].number_input("Tiempo tras cada salida (ms)", 10., 100., 30., 5., key="fe_ve_t") / 1000
-    c = st.columns([1, 1, 1.4])
-    nu = c[0].number_input("Poisson ν", .1, .45, .25, .01, key="fe_nu_t")
-    con = c[1].toggle(f"Incluir fallas ({len(p.F)})", value=bool(p.F), disabled=not p.F, key="fe_fa_t")
+    msup = macizo.superficie()
+    nu = msup["nu"]
+    con = st.toggle(f"Incluir fallas ({len(p.F)})", value=bool(p.F), disabled=not p.F, key="fe_fa_t")
     fam = [f for f in R.fam.out if f.s and f.s > 0]
     with st.expander("Esfuerzos in situ, agua y juntas", expanded=True):
         c = st.columns(3)
@@ -716,17 +880,20 @@ def taludes():
         ju = jf if cj else []
         _juntas(ju, MALLAS[mal][1] * max(1., p.H / 15), 0)
         if not fam:
-            st.caption("Para incluir juntas, regístralas con su separación en «Voladura de superficie», sección Macizo.")
+            st.caption("Para incluir juntas, regístralas con su separación en «Voladura de superficie», sección Estructuras.")
         if moj and "ANFO" == (p.col.n if p.col else ""):
             st.warning("El ANFO no resiste el agua: con taladros mojados puede no detonar. Usa emulsión.")
     previo = lambda z: ((kh * p.sg * 9810 * z + tec * 1e6),) * 2
     o = _modelo("t")
     roca, _ = _roca("t", p.E, nu, p.sg, p.ucs, p.st, o)
     h = MALLAS[mal][1] * max(1., p.H / 15)
+    if entero:
+        h = fem.lado_talud(R, CELDAS[mal])
+        _cuanto(p.nt * p.S * (p.nf * p.B + 2.5 * p.B + p.H / 3) * (p.H + p.J + 3), h, max(3000., S["vp"]), [q.ms / 1000 for q in R.hs], ven)
     fal = [dict(n=np.array([f.nx, f.ny, -f.nz]), p=np.array([f.x, f.y, 0.]), e=f.e, r=f.r if "r" in f else 3, nom=f.n) for f in p.F] if con else []
     for f, g in zip(fal, S["fal"]):
         f["r"] = int(g["r"])
-    firma = ((kh, tec, hay and fre, moj, [(*q["n"], q["s"]) for q in ju]), [(q.id, round(q.x, 3), round(q.y, 3), q.ms, [(s.a, s.b, s.q) for s in q.t.segs]) for q in R.todos], mal, fi, fr, ven, sorted(o.__dict__.items()), roca, p.cara, p.b1, [(f["nom"], *f["n"], *f["p"], f["e"], f["r"]) for f in fal])
+    firma = ((kh, tec, hay and fre, moj, [(*q["n"], q["s"]) for q in ju]), [(q.id, round(q.x, 3), round(q.y, 3), q.ms, [(s.a, s.b, s.q) for s in q.t.segs]) for q in R.todos], mal, fi, fr, ven, entero, sorted(o.__dict__.items()), roca, p.cara, p.b1, [(f["nom"], *f["n"], *f["p"], f["e"], f["r"]) for f in fal])
 
     def armar():
         pr, ab = None, 0.
@@ -734,7 +901,7 @@ def taludes():
             pr = _revisar(R, roca, previo(p.H / 2)[0], moj, o)
             ab = _dictamen(pr[0])[0]
         mo, C, q = fem.caso_talud(R, roca, h, int(fr), None if fi >= p.nf else int(fi), fallas=fal, factor=o.factor, precorte=ab, juntas=ju, previo=(kh, tec * 1e6), freatico=fre if hay else None, mojado=moj)
-        x = N(pf=q.pf, hs=q.hs, H=p.H, zf=q.pf.zf, xl=max(z.x + p.H * z.hx / z.hz for z in q.hs), pared=M.pared(p, R.hs) if p.pared and fi >= p.nf else None, B=p.B, y=mo.W / 2 + .01, pre=pr)
+        x = N(pf=q.pf, hs=q.hs, H=p.H, zf=q.pf.zf, xl=max(z.x + p.H * z.hx / z.hz for z in q.hs), pared=M.pared(p, R.hs) if p.pared and fi >= p.nf else None, B=p.B, y=mo.W / 2 + .01, pre=pr, y0=q.y0)
         return mo, C, x
     r = _correr("t", firma, armar, ven, lambda mo: [(1, mo.W / 2 + .01)], o, 14)
     x = r.x
@@ -757,7 +924,15 @@ def taludes():
     pe = [(float(x.pf.cara(z)), -z) for z in np.linspace(0, x.zf, 12)] if x.pf.libre else []
     li = [(float(np.max(lim[:, 0, k])), Z[0, 0, k]) for k in range(Z.shape[2]) if Z[0, 0, k] > zf]
     lin = {0: [([(r.o[0], zf), (r.o[0] + r.h * r.tipo.shape[0], zf)], "#1f6fb2", "dash", "Piso"), (pe, "#7a5a3a", "solid", "Cara inicial"), (li, "#1f6fb2", "solid", "Pared de diseño" if x.pared else "Última fila")]}
-    a, b, p_, g_, c_, d_ = st.tabs(["Animación", "Banco que queda (3D)", "Precorte", "Fragmentos", "Proyección y pila", "Salidas y daño"])
+    m_, a, b, p_, g_, c_, d_ = st.tabs(["Toda la malla (3D)", "Animación", "Banco que queda (3D)", "Precorte", "Fragmentos", "Proyección y pila", "Salidas y daño"])
+    with m_:
+        yy = [q.y for q in R.hs]
+        yc = [min(yy) - p.S / 2, max(yy) + p.S / 2]
+        xs, xi = (float(x.pf.cara(0.)), float(x.pf.cara(x.zf))) if x.pf.libre else (0., 0.)
+        bl = [_prisma(*([(xs, y_, 0), (float(np.max(lim[:, 0, -1])) if x.pared else x.xl, y_, 0), (li[0][0] if li else x.xl, y_, zf), (xi, y_, zf)] for y_ in yc))]
+        hechos = {q[3] for q in r.cargas}
+        malla3d("t", r, ("Hacia el macizo (m)", "A lo largo del frente (m)", "z (m)"), bl[0], [((q.x, q.y, -q.z0), (q.x + q.hx * q.t.L, q.y, -(q.z0 + q.hz * q.t.L))) for q in [*R.hs, *R.pc] if q.id not in hechos],
+                giro=(np.eye(3), np.array([0., x.y0, 0.])), ojo=(-1.3, -1.7, .9))
     with a:
         _resultado("t", r, {"Corte del banco por un taladro": 0}, {0: ("Hacia el macizo (m)", "z (m)")}, lin, None)
     with b:
@@ -765,7 +940,7 @@ def taludes():
     with p_:
         _precorte(R, x.pre, fi >= p.nf)
     with g_:
-        _curva("t", r, jf, macizo.datos().get("rqd", 75), (lambda z: R.k.pasa(z)) if R.kz else None, R.xp, True)
+        _curva("t", r, jf, msup["rqd"], (lambda z: R.k.pasa(z)) if R.kz else None, R.xp, True)
         if p.T > 1.1 * p.B:
             st.warning(f"El taco ({p.T:g} m) es más largo que el burden ({p.B:g} m): la parte alta del banco recibe poca energía y sale en bloques grandes. Prueba un taco más corto o una carga intermedia, y revisa la proyección.")
     with c_:
@@ -885,19 +1060,19 @@ def empirico():
         st.info("Agrega al menos un perfil completo.")
         return
     with st.expander("Roca y leyes", expanded=False):
-        c = st.columns(5)
-        m = {k: macizo.campo(c[i], k) for i, k in enumerate(("e", "nu", "gamma", "ucs", "st"))}
+        m = macizo.actual()
+        macizo.resumen(st, m, ("ucs", "gamma", "e", "nu", "st"))
         c = st.columns(4)
         K, al = macizo.campo(c[0], "hp_k"), macizo.campo(c[1], "hp_a")
         fd, fr = macizo.campo(c[2], "f_dano"), macizo.campo(c[3], "f_rot")
         c = st.columns(2)
         sub = c[0].number_input("Heelan: tiempo de subida de la presión en 45 mm (ms)", .01, 5., .1, .01, format="%.2f", help="Con 0.1 ms, Heelan queda en el mismo orden que Holmberg–Persson para taladros de 45 mm. En otros diámetros se escala en proporción.")
         esc = c[1].toggle("Ajustar Heelan a Holmberg–Persson", value=True, help="Iguala los dos a la distancia de un tercio de la carga del primer perfil. Así Heelan aporta la forma del daño y tu ley calibrada, el tamaño.")
-        st.caption("Los datos de la roca son los de «Macizo rocoso»: lo que cambies aquí cambia en toda la app.")
+        st.caption("K, α y los factores de daño son los de «Macizo rocoso»: lo que cambies aquí cambia en toda la app.")
     E0, nu, ro = m["e"] * 1e9, m["nu"], m["gamma"] * 1000
     mu = E0 / 2 / (1 + nu)
     cs, cp = math.sqrt(mu / ro), math.sqrt(E0 * (1 - nu) / (1 + nu) / (1 - 2 * nu) / ro)
-    pc = macizo.ppv_critica()
+    pc = macizo.ppv_critica(m)
     u = (fr * pc, fd * pc)
     he = lambda c, r, z: dano.heelan(c, r, z, cp, cs, mu, sub * c["d"] / .045)
     r0 = max(P[0][1]["L"] / 3, P[0][1]["d"] * 2)

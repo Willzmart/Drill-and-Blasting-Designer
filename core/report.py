@@ -113,7 +113,7 @@ def design_drawing(res, title, max_label=400):
             ax.plot(c[:, 0], c[:, 1], ls="--", lw=1.0, color="#c2187a", zorder=4)
         for (pyy, pzz) in d.get("pivots", []):
             ax.plot([pyy], [pzz], marker="x", ms=8, mew=1.6, color="#c2187a", zorder=7)
-            ax.annotate(f"Pivote h = {pzz:.2f} m", (pyy, pzz), textcoords="offset points", xytext=(6, 6), fontsize=7,
+            if not res.p.get("anillos"): ax.annotate(f"Pivote h = {pzz:.2f} m", (pyy, pzz), textcoords="offset points", xytext=(6, 6), fontsize=7,
                         color="#c2187a")
     for name, coords in v.get("openings", []):
         a = np.asarray(coords)
@@ -231,6 +231,10 @@ def _base_axes(res, h, figsize=(10.8, 6.6), dpi=220):
         a = np.asarray(d["drift"])
         ax.add_patch(MplPolygon(a, closed=True, fc="#dbe9f6", ec="#1f77b4", lw=1.0, zorder=2))
         pts.append(a)
+        for oco in d.get("others", []) if res.p.get("anillos") else []:
+            a2 = np.asarray(oco)
+            ax.add_patch(MplPolygon(a2, closed=True, fc="#dff2df", ec="#2ca02c", lw=1.0, zorder=2))
+            pts.append(a2)
         for (pyy, pzz) in d.get("pivots", []):
             ax.plot([pyy], [pzz], marker="x", ms=7, mew=1.4, color="#c2187a", zorder=7)
     rel = res.relief
