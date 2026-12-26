@@ -35,7 +35,7 @@ from core.slot import SLOT_BLAST, SLOT_CUTS, SLOT_DIR, SlotOptions, run_slot
 SLOT_METHOD = "Chimenea slot con Simba (taladros largos)"
 VEIN_METHOD = "Avance de producción (galería en veta)"
 from core.vein import HW_SIDES, SEL_ORDERS, VeinOptions, apply_selective, apply_vein, selective_cut_x
-from core.produccion import CE0_TABLE, CRITERIA, DEFAULTS, FAN_STEMMING, PROD_METHODS, ProdOptions, run_produccion
+from core.produccion import CE0_TABLE, CRITERIA, DEFAULTS, FAN_STEMMING, PROD_METHODS, ProdOptions, burden_por_confinamiento, confinamiento, ensayo_crater, run_produccion
 from core.sections import GALLERY_TYPES, PRESETS, VERTICAL_TYPES, build_section, build_vertical_section
 from comun import macizo as mz
 from comun import evidencia_ui, frente_ui, juntas_ui, labor_ui
@@ -53,6 +53,33 @@ ss.setdefault("emem", {})
 # =============================================================================
 st.sidebar.title("Datos de entrada")
 labor = st.sidebar.radio("Tipo de labor", ["Avance", "Chimenea", "Pique", "Producción"], horizontal=True)
+
+
+def _et_do():
+    """E_t y Δ_o de Livingston, a mano o desde un ensayo de cráter propio."""
+    c = st.columns(2)
+    ss_ = st.session_state
+    ss_.setdefault("liv_et", 1.5)
+    ss_.setdefault("liv_do", .5)
+    with st.expander("Calcular con mi ensayo de cráter"):
+        st.caption("Dispara la misma carga corta (largo hasta 6 diámetros) a varias profundidades, en la roca del tajeo, hasta que ya no se forme cráter. Anota la profundidad al centro de la carga y el volumen del cráter (0 si no se formó).")
+        Q = st.number_input("Carga por tiro (kg)", .05, 100., 3., .05, key="liv_q")
+        t = st.data_editor(pd.DataFrame({"Prof. (m)": [.83, 1.08, 1.24, 1.51, 1.71, 1.91], "Vol. (m³)": [.7, 2.1, 1.34, .88, .32, 0.]}), num_rows="dynamic", hide_index=True, key="liv_t",
+                           column_config={"Prof. (m)": st.column_config.NumberColumn(width="small", format="%.2f"), "Vol. (m³)": st.column_config.NumberColumn(width="small", format="%.2f")})
+        e = ensayo_crater(Q, t.iloc[:, 0], t.iloc[:, 1])
+        if not e:
+            st.info("Hacen falta al menos tres tiros con cráter.")
+        else:
+            st.markdown(f"**E_t = {e['Et']:.2f}** · profundidad crítica {e['N']:.2f} m · óptima {e['do']:.2f} m (**Δo = {e['delta']:.2f}**) · radio {e['r']:.2f} m")
+            if e["rango"][1] is None:
+                st.warning("Ningún tiro quedó sin cráter: la profundidad crítica real es mayor. Agrega tiros más profundos.")
+
+            def usar():
+                ss_["liv_et"], ss_["liv_do"] = round(min(max(e["Et"], .8), 3.), 2), round(min(max(e["delta"], .3), .8), 2)
+            st.button("Usar estos valores", on_click=usar, key="liv_b")
+        st.caption("La tabla de ejemplo resume el ensayo de Liu y otros (2018), con tiros de 3 kg en skarn.")
+    return (c[0].number_input("E_t (Livingston)", .8, 3., step=.05, key="liv_et", help="Depende de tu roca y tu explosivo. Ensayos publicados: 1.3 en skarn con RQD de 75 a 100 % y 2.1 en gneis fracturado. Mídelo antes de diseñar."),
+            c[1].number_input("Δ_o", .3, .8, step=.05, key="liv_do"))
 
 
 def explosive_picker(label, default, cart_default, key, allow_bulk=True):
@@ -265,8 +292,7 @@ def avance_sidebar(vein=False, cut_x_fn=None, prefer_burn=False):
                 advf = st.slider("Avance / ancho", 0.40, 0.55, 0.475, 0.005)
         elif cut_type.startswith("Cráter"):
             dcr = st.number_input("Ø barreno central (mm)", 76.0, 250.0, 200.0, 1.0)
-            Et = st.number_input("Factor energía-tensión E_t", 0.8, 3.0, 1.5, 0.05)
-            dlo = st.number_input("Relación óptima Δ_o", 0.3, 0.8, 0.5, 0.05)
+            Et, dlo = _et_do()
     with st.sidebar.expander("Perforación", expanded=False):
         c1, c2 = st.columns(2)
         d1 = c1.number_input("Ø producción (mm)", 22.0, 76.0, 32.0 if narrow else 45.0, 1.0)
@@ -417,8 +443,7 @@ try:
                                         help="Verificación de atascos: el bloque mayor debe ser varias veces menor que la sección.")
             Et_v, dlo_v, kv = 1.5, 0.5, 0.8
             if method in (CHIMENEA_METHODS[4], CHIMENEA_METHODS[5]):
-                Et_v = st.number_input("E_t (Livingston)", 0.8, 3.0, 1.5, 0.05)
-                dlo_v = st.number_input("Δ_o", 0.3, 0.8, 0.5, 0.05)
+                Et_v, dlo_v = _et_do()
                 if method == CHIMENEA_METHODS[5]:
                     kv = st.number_input("S / D_o", 0.5, 1.5, 0.8, 0.05)
         key = f"{labor}|{method}"
@@ -540,8 +565,7 @@ try:
                     po.SB = st.slider("S/B (1.3–2)", 1.3, 2.0, 2.0, 0.05)
                 if method == PROD_METHODS[3]:
                     po.k_vcr = st.number_input("S / D_o", 0.6, 1.5, 1.0, 0.05)
-                    po.Et = st.number_input("E_t", 0.8, 3.0, 1.5, 0.05)
-                    po.delta_o = st.number_input("Δ_o", 0.3, 0.8, 0.5, 0.05)
+                    po.Et, po.delta_o = _et_do()
                     po.corona = st.number_input("Altura del pilar corona (m)", 1.0, 20.0, 6.0, 0.5)
                 if method == PROD_METHODS[4]:
                     po.pillar = st.number_input("Lado del pilar (m)", 2.0, 30.0, 6.0, 0.5)
@@ -904,8 +928,14 @@ if labor == "Avance":
                     kg=float(S["Explosivo total (kg)"]), taladros=len(H), fc=float(S["Factor de carga (kg/m³)"]),
                     metodo=res.metodo) | frente_ui.calcular_dano(res, rock, {e.label(): e.energy for e in used_exps},
                                                                  main_exp.energy)
-ss["_fem"] = dict(holes=H, relief=res.relief, contorno=res.view2d["outline"], fuentes=res.sources, sig=sig, boca=primer == "Boca", metodo=res.metodo, simult=res.simultaneous, rmr=rock.RMR,
-                  exps={e.label(): (e.rho * 1000, e.vod) for e in [main_exp, *used_exps]}) if labor == "Avance" else None
+_fem = dict(holes=H, relief=res.relief, contorno=res.view2d["outline"], fuentes=res.sources, sig=sig, boca=primer == "Boca", metodo=res.metodo, simult=res.simultaneous, rmr=rock.RMR,
+            exps={e.label(): (e.rho * 1000, e.vod) for e in [main_exp, *used_exps]})
+if frontal:
+    ss["_fem"] = _fem
+else:                                                            # chimenea, pique, slot y producción: cada una con sus ejes
+    ss["_fem_pozo" if _k != "Producción" else "_fem_taj"] = _fem | dict(
+        holes=en.blast_holes(res, "voladura"), clave=_k, marco=labor_ui.marco(res, _k), sc=res.scene3d, vista=res.view2d.get("kind"), rws=main_exp.rws,
+        dip=(po.dip_deg, po.dip_side) if _k == "Producción" and res.metodo in PROD_METHODS[:2] else (90.0, 1), avance=res.scene3d.get("advance"))
 for w in dict.fromkeys(res.warnings):
     st.warning(w)
 
@@ -982,6 +1012,10 @@ with tabs[1]:
         SB_now = fp["S"] / fp["B"] if fp["B"] > 0 else 1.25
         B_min = c3.number_input("Burden mínimo a evaluar (m)", 0.1, max(0.15, B_lim - 0.05),
                                 float(min(max(0.1, 0.4 * B_lim), B_lim - 0.1)), 0.05)
+        c1, c2 = st.columns([2, 1], vertical_alignment="bottom")
+        finos = c1.toggle("Modelo de finos (Lownds, 1996)", True, key="fr_finos", help="Kuz-Ram suele quedarse corto en finos. Bajo el P40 la curva sigue una ley de potencia de exponente 2/3. "
+                          "No cambia el P50, el P80 ni el burden óptimo. Apágalo en roca masiva: ahí daría finos de más.")
+        x_fino = c2.number_input("Contar como fino bajo (cm)", 0.1, 20.0, 1.0, 0.1, key="fr_xfino")
         best_B = best_SB = None
         if route.startswith("Ruta A"):
             c1, c2 = st.columns(2)
@@ -1018,16 +1052,32 @@ with tabs[1]:
                                rws_pct=fp["rws"], SB=SB_now, K_ref=fp.get("K_override"),
                                B_ref=fp["B"] if fp.get("K_override") else None,
                                model="KCO" if fmodel.startswith("KCO") else "Kuz-Ram", xmax_cm=xmax_in, ea=ea, eb=eb,
-                               ec=ec)
+                               ec=ec, finos=finos)
             cur = fr.kuzram(fp["B"], k, fp["S"])
             p100 = fr.size_model(cur, 99)
-            c = st.columns(6)
+            c = [*st.columns(3), *st.columns(3)]
             c[0].metric("B actual", f"{fp['B']:.2f} m")
             c[1].metric("K (kg/m³)", f"{cur['K']:.2f}")
             c[2].metric("X50", f"{cur['X50']:.1f} cm")
             c[3].metric("n", f"{cur['n']:.2f}")
             c[4].metric("P80", f"{cur['P80']:.1f} cm", f"{cur['P80'] - P80_t:+.1f}", delta_color="inverse")
             c[5].metric("P99 (bloque mayor)", f"{p100:.0f} cm")
+            base = {**cur, "finos": False}
+            if not frontal:
+                ss["_fem_pozo" if _k != "Producción" else "_fem_taj"]["kr"] = cur
+            st.page_link(ss._pags["femf" if frontal else "femz" if _k != "Producción" else "femj"], label="Simular esta malla con elementos finitos", icon=":material/grain:")
+            c = st.columns(3)
+            c[0].metric("P20", f"{cur['P20']:.1f} cm")
+            c[1].metric(f"Finos bajo {x_fino:g} cm", f"{float(fr.passing_model(cur, x_fino)):.1f} %")
+            c[2].metric("P20 sin modelo de finos", f"{fr.size_model(base, 20):.1f} cm")
+            if labor == "Producción" and not frontal and res.scene3d.get("box"):
+                w = res.scene3d["box"][3] - res.scene3d["box"][2]
+                K = confinamiento(w, cur["B"], fp["q"])
+                if K > 1.1:
+                    bm = burden_por_confinamiento(w, fp["q"])
+                    st.warning((f"Veta confinada: con {w:.1f} m de ancho y {cur['B']:.2f} m de burden, las cajas reducen el cráter {K:.1f} veces. " if math.isfinite(K) else
+                                f"Burden excesivo para esta carga: con {cur['B']:.2f} m y {fp['q']:.2f} kg/m no se forma cráter, ni aun sin cajas. ")
+                               + f"Para esta carga y este ancho, el gráfico de An y otros (2018) admite hasta {bm:.2f} m. Es un modelo numérico para taladros de 45 mm con emulsión, escalado a tu carga por metro: úsalo como alerta.")
             if "min_dim" in fp:
                 lim = 100 * fp["min_dim"] / fp["ratio"]
                 ok = p100 <= lim
@@ -1064,12 +1114,22 @@ with tabs[1]:
             g1.plotly_chart(f1, width="stretch")
             f2 = go.Figure()
             for lab, rr, col in [("Actual", cur, "#888"), ("Óptimo", opt_r, "#c2416f")]:
-                x, R = fr.model_curve(rr, xmax=max(cur["P80"], opt_r["P80"]) * 2.2)
+                x, R = fr.model_curve(rr, xmax=max(cur["P80"], opt_r["P80"]) * 2.5)
                 f2.add_trace(go.Scatter(x=x, y=R, name=f"{lab}: P80 = {rr['P80']:.1f} cm", line=dict(color=col, width=3)))
+            if finos:
+                f2.add_trace(go.Scatter(x=x, y=fr.passing_model(base, x), name="Actual sin modelo de finos", line=dict(color="#888", width=1.5, dash="dot")))
             f2.add_hline(y=80, line=dict(dash="dot"))
+            f2.update_xaxes(type="log")
             f2.update_layout(height=360, xaxis_title="Tamaño (cm)", yaxis_title="% pasante", plot_bgcolor="white",
                              margin=dict(l=10, r=10, t=30, b=10))
+            f2.update_layout(legend=dict(orientation="h", y=-0.25))
             g2.plotly_chart(f2, width="stretch")
+            if cur["n"] <= 0.3:
+                st.caption("La uniformidad n salió en su mínimo, 0.3: esta malla queda fuera de lo que Kuz-Ram representa y la curva es poco confiable, sobre todo en los finos.")
+            if finos:
+                st.caption("Finos: sobre diez curvas medidas en bancos y tajeos, Kuz-Ram da un P20 25 % más grueso en promedio y con este modelo el promedio queda centrado. "
+                           "El error de cada voladura sigue siendo de un factor de 1.3, incluso conociendo el P50 y el P80."
+                           + ("" if labor == "Producción" else f" No hay granulometrías medidas de {'avance' if labor not in ('Chimenea', 'Pique') else labor.lower()}: ahí es una extrapolación."))
             if not verify:
                 if opt_r["converged"]:
                     st.success(f"B óptimo = {opt_r['B']:.2f} m · S = {opt_r['S']:.2f} m → P80 = {opt_r['P80']:.1f} cm.")
@@ -1098,7 +1158,7 @@ with tabs[1]:
                 target_kind = c1.radio("Predice", ["P80", "X50"], horizontal=True)
                 unit = c2.selectbox("Unidad", ["cm", "mm", "m"])
                 scale = {"cm": 1.0, "mm": 0.1, "m": 100.0}[unit]
-                n_u = c3.number_input("n (si predice X50)", 0.5, 3.0, 1.5, 0.05)
+                n_u = c3.number_input("n de la curva", 0.5, 3.0, 1.5, 0.05)
                 st.caption(f"Use un modelo entrenado con datos de **{face_labor.lower()}**: no mezcle avance y producción.")
                 base_vals = dict(d_mm=fp["d_mm"], q=fp["q"], H=fp["H"], Lc=fp["Lc"], Lt=fp["H"] - fp["Lc"], RMR=rock.RMR,
                                  GSI=rock.GSI, RQD=rock.RQD, UCS=rock.UCS, rho_r=rock.rho, VOD=main_exp.vod, rho_e=main_exp.rho,
@@ -1113,8 +1173,13 @@ with tabs[1]:
                 if names:
                     v_now = fr.ml_features(fp["B"], SB_now, base_vals)
                     p_now, _ = fr.ml_predict(model, names, v_now, scale, target_kind, n_u)
-                    st.metric("P80 con el diseño actual", f"{p_now:.1f} cm", f"{p_now - P80_t:+.1f}",
-                              delta_color="inverse")
+                    cm = st.columns(3)
+                    cm[0].metric("P80 con el diseño actual", f"{p_now:.1f} cm", f"{p_now - P80_t:+.1f}",
+                                 delta_color="inverse")
+                    ml = dict(model="Kuz-Ram", n=n_u, X50=max(p_now, 1e-6) / fr.LN5_LN2 ** (1 / n_u), finos=finos)
+                    cm[1].metric("P20 estimado", f"{fr.size_model(ml, 20):.1f} cm")
+                    cm[2].metric(f"Finos bajo {x_fino:g} cm", f"{float(fr.passing_model(ml, x_fino)):.1f} %")
+                    st.caption(f"El modelo solo predice el {target_kind}. El P20 y los finos salen de una curva Rosin-Rammler con n = {n_u:.2f}" + (" y la cola de Lownds." if finos else "."))
                     if not verify:
                         c1, c2 = st.columns(2)
                         SBr = c1.slider("Rango S/B", 1.0, 2.0, (1.0, 1.6), 0.05)

@@ -497,15 +497,27 @@ def vista_volumen(tipo, corte, plano):
 
 
 def seccion_analisis():
-    k = R.k
+    k, g = R.k, R.gr
+    bajo_n = "La uniformidad de Kuz-Ram salió en su mínimo, 0.4: esta malla queda fuera de lo que el modelo representa y la curva es poco confiable, sobre todo en los finos. Revisa burden, diámetro y largo de carga."
+    if g:
+        c = st.columns([2, 1], vertical_alignment="bottom")
+        finos = c[0].toggle("Modelo de finos (Lownds, 1996)", True, key="an_finos", help="Kuz-Ram suele quedarse corto en finos. Bajo el P40 la curva sigue una ley de potencia de exponente 2/3. No cambia el P50 ni el P80. Apágalo en roca masiva: ahí daría finos de más.")
+        xf = c[1].number_input("Contar como fino bajo (cm)", .1, 50., 1., .1, key="an_xf")
+        ver = g.pasa if finos else g.pasa0
+        kpis([("P20", f"{fx(M.tamano(ver, .2))} cm"), (f"Finos bajo {fx(xf)} cm", f"{fx(100 * float(ver(xf)))} %"), ("P20 sin modelo de finos", f"{fx(M.tamano(g.pasa0, .2))} cm")])
     if R.kz:
         st.subheader(f"El 80 % pasa {fx(k.p80, 0)} cm y la mitad pasa {fx(k.x50, 0)} cm", anchor=False)
-        figura(G.kuzram(R), "g_kr")
+        figura(G.kuzram(R, finos=finos), "g_kr")
+        if finos:
+            st.caption("Punteada, Kuz-Ram sin finos. Sobre diez curvas medidas en bancos y tajeos, Kuz-Ram da un P20 25 % más grueso en promedio y con este modelo el promedio queda centrado. "
+                       "El error de cada voladura sigue siendo de un factor de 1.3, incluso conociendo el P50 y el P80.")
         st.caption(f"Kuz-Ram: factor de roca {fx(k.A)} (0.12 × BI {fx(R.bi, 0)}), uniformidad {fx(k.n, 2)}, sobre 100 cm queda {fx((1 - float(k.pasa(100))) * 100)} %. "
                    "Compáralo con tu análisis de imágenes o tu modelo de P80 y corrige el factor de roca.")
+        if k.n <= .4:
+            st.caption(bajo_n)
         q = R.xp
         st.caption(f"Línea azul, xP-frag (Sanchidrián y Ouchterlony, 2017): P20 {fx(100 * q.p20, 0)}, P50 {fx(100 * q.x50, 0)} y P80 {fx(100 * q.p80, 0)} cm. Se ajustó con 169 voladuras tamizadas y su error típico es de 20 %, contra 60 % de Kuz-Ram. "
-                   f"Usa la resistencia y el módulo de la roca, {'juntas cada ' + fx(R.sj, 2) + ' m' if R.sj else 'roca sin juntas'} y {fx(R.dtl, 0)} ms entre taladros. No usa el largo del taco.")
+                   f"Usa la resistencia y el módulo de la roca, {'juntas cada ' + fx(R.sj, 2) + ' m' if R.sj else 'roca sin juntas'} y {fx(R.dtl, 0)} ms entre taladros. No usa el largo del taco. Ya incluye los finos hasta el P5; solo debajo sigue la ley de Lownds.")
         c = st.columns([1, 2])
         lb = 1.45 / max(sum(1 / f.s for f in R.fam.out if f.s and f.s > 0) / 3, 1e-9) if any(f.s for f in R.fam.out) else 1.
         xb = c[0].number_input("Bloque natural medio (m)", .05, 10., float(round(min(max(lb, .05), 10.), 2)), .05, key="an_xb", help="Tamaño medio de los bloques que separan las juntas en la cara. Si mapeaste familias, se estima con su separación.")
@@ -517,9 +529,15 @@ def seccion_analisis():
         st.caption(f"Estos modelos suponen el cebo cerca del fondo. A media columna, el P50 de Kuz-Ram pasaría de {fx(k.x50, 0)} a {fx(.923 * k.x50, 0)} cm y el P80 de {fx(k.p80, 0)} a {fx(.891 * k.p80, 0)} cm. "
                    "Es un ajuste empírico del tajo Kevitsa (Chi y otros, 2024): 10 voladuras contra 27, con cargas y explosivos no del todo iguales.")
     else:
-        st.info(dict(escollera="Kuz-Ram no aplica a la escollera: la fila sale instantánea y desacoplada. El reparto de bloques está en Diseño, según la tabla 20.10.",
-                     rampa="Kuz-Ram no representa una rampa: cada fila tiene otra altura y otra malla, y las someras rompen como cráter. Un solo P80 sería engañoso.",
-                     prevol="La prevoladura no busca una granulometría: solo abre fracturas para que el equipo arranque la roca.")[S["mod"]])
+        if g:
+            st.subheader(f"El 80 % pasa {fx(g.p80, 0)} cm y la mitad pasa {fx(g.x50, 0)} cm", anchor=False)
+            figura(G.kuzram(R, finos=finos), "g_kr")
+        if S["mod"] == "prevol" and k.n <= .4:
+            st.caption(bajo_n)
+        st.info(dict(escollera="Curva de la tabla 20.10 de López Jimeno, no de Kuz-Ram: la fila sale instantánea y desacoplada. Los tamaños son el lado del cubo del mismo peso y la ley de Lownds reparte los finos, los de menos de 50 kg. "
+                               "La tabla no dice cuánto hay entre 200 kg y 1 t, y el bloque mayor se supone de 10 t.",
+                     rampa=(f"Kuz-Ram fila por fila, mezclado por volumen: el P80 va de {fx(min(g.filas), 0)} a {fx(max(g.filas), 0)} cm entre filas." + (f" En {g.fuera} de {len(g.filas)} filas la uniformidad cae a su mínimo, 0.4, y su curva es poco confiable, en finos y en bloques. " if g.fuera else " ") if S["mod"] == "rampa" and g else "") + "Tómalo como orientación: las filas someras rompen como cráter y Kuz-Ram no representa eso.",
+                     prevol="Curva solo orientativa: la prevoladura abre fracturas, pero no desplaza ni termina de romper la roca. El tamaño final lo da el arranque con el equipo.")[S["mod"]])
     fila(("W", "Desviación de perforación (m)"), ("fA", "Corrección del factor de roca"))
     e, d = M.campo(R.p, R.hs, "e"), M.campo(R.p, R.hs, "d")
     st.subheader(f"{fx(e.bajo * 100, 0)} % del banco recibe menos de lo que pide Lilly", anchor=False)

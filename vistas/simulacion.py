@@ -1,4 +1,4 @@
-"""Elementos finitos en frentes y en taludes, y daño empírico comparando perfiles de carga."""
+"""Elementos finitos en frentes, chimeneas, piques, tajeos y taludes, y daño empírico comparando perfiles de carga."""
 import hashlib
 import io
 import math
@@ -23,7 +23,8 @@ ESC = ([[0, "#120a2e"], [.25, "#5a1a6e"], [.5, "#b83655"], [.75, "#f08a24"], [1,
 
 
 # ================================================================ entradas comunes
-def _modelo(k):
+def _modelo(k, macizo_=None):
+    """macizo_: valor inicial de la tracción del macizo / de laboratorio; None no lo pide."""
     with st.expander("Parámetros del modelo"):
         c = st.columns(3)
         o = N()
@@ -34,6 +35,14 @@ def _modelo(k):
         o.factor = c[0].number_input("Factor de calibración de la presión", .1, 5., 1., .05, key=f"fe_fac_{k}", help="Súbelo o bájalo hasta que la sobrerotura o la PPV simulada coincidan con lo que mides en tu mina.")
         o.vg = c[1].number_input("Velocidad de los gases por las grietas (m/s)", 0., 1000., 300., 50., key=f"fe_vg_{k}", help="0 = solo la onda, sin gases.")
         o.vmin = c[2].number_input("Se desprende si se mueve a más de (m/s)", .2, 10., 2. if k == "t" else 1., .1, key=f"fe_vm_{k}", help="Umbral práctico. En el banco, con 2 m/s el modelo deja de romper cuando el factor de carga baja a cerca de 0.12 kg/m³.")
+        o.fst = 1.
+        if macizo_:
+            o.fst = st.number_input("Tracción del macizo / de laboratorio", .1, 1.5, macizo_, .05, key=f"fe_fst_{k}_{int(macizo_ < 1)}", help="El macizo resiste menos que una muestra de laboratorio. En cráter, 0.7 reproduce la profundidad crítica de los tiros de 3 kg de "
+                                    "Liu y otros (2018). Un gneis más fracturado pidió 0.3.")
+            if macizo_ < 1:
+                from core.produccion import resistencia_por_et
+                et = float(ss.get("liv_et") or 0.)
+                st.caption(f"Según tu ensayo de cráter: con E_t de 0.9 usa 1; con 1.2, 0.7; con 1.35, 0.5; con 1.6 o más, 0.3." + (f" Para el E_t de {et:.2f} de tu diseño: {resistencia_por_et(et):.2f}, si es que lo mediste." if et else ""))
         st.caption("El primer valor se ajustó con dos ensayos medidos en concreto. Para tu roca, calíbralos con la sobrerotura medida o con PPV cerca del disparo.")
     return o
 
@@ -41,7 +50,7 @@ def _modelo(k):
 def _roca(k, E0, nu, rho, ucs, sti, o):
     cp = math.sqrt(E0 * 1e9 * (1 - nu) / (1 + nu) / (1 - 2 * nu) / rho / 1000)
     st.caption(f"Roca del modelo: E {E0:.0f} GPa, ν {nu:.2f}, {rho:.2f} t/m³, σci {ucs:.0f} MPa y σt {sti:.1f} MPa. La onda P viaja a {_mil(cp)} m/s.")
-    return dict(E=E0, nu=nu, rho=rho, ucs=ucs, st=sti, dif=o.dif, difc=o.difc, var=o.var), cp
+    return dict(E=E0, nu=nu, rho=rho, ucs=ucs, st=sti * getattr(o, "fst", 1.), dif=o.dif, difc=o.difc, var=o.var), cp
 
 
 def _correr(k, firma, armar, ventana, planos, o, fotos):
@@ -214,7 +223,7 @@ def _curva(k, r, F, rqd, ref=None, xp=None, cebo=False):
     s0 = np.concatenate(r.s.tam)
     c = st.columns(3)
     op = ["Familias del mapeo", "RQD", "Bloque natural"] if F else ["Roca masiva", "RQD", "Bloque natural"]
-    modo = c[0].selectbox("Fracturas naturales", op, index=1 if k == "p" else 0, key=f"fe_fn_{k}", help="Cortan los fragmentos de la voladura. Con familias usa su orientación y separación; con RQD estima cuántas hay por metro; con el bloque natural, a partir del tamaño medio que ves en la cara.")
+    modo = c[0].selectbox("Fracturas naturales", op, index=1 if k in ("p", "j") else 0, key=f"fe_fn_{k}", help="Cortan los fragmentos de la voladura. Con familias usa su orientación y separación; con RQD estima cuántas hay por metro; con el bloque natural, a partir del tamaño medio que ves en la cara.")
     lam = fem.fracturas_familias(F) if modo == op[0] and F else 0.
     if modo == "RQD":
         q = c[1].number_input("RQD (%)", 10., 99., float(min(max(rqd, 10), 99)), 1., key=f"fe_rq_{k}")
@@ -223,7 +232,8 @@ def _curva(k, r, F, rqd, ref=None, xp=None, cebo=False):
         lam = fem.fracturas_bloque(c[1].number_input("Bloque natural medio (m)", .05, 10., 1., .05, key=f"fe_bn_{k}"))
     fs = c[2].number_input("Factor de sitio", .2, 3., 1., .05, key=f"fe_fs_{k}", help="P50 medido entre P50 calculado en una voladura tuya. Multiplica todos los tamaños.")
     hayf = np.max(lam) > 0
-    cola = fem.COLA if hayf else None
+    cola = fem.COLA if st.toggle("Modelo de finos (Lownds, 1996)", bool(hayf), key=f"fe_fi_{k}_{int(hayf)}", help="Ley de potencia de exponente 2/3 bajo el P40. En roca masiva viene apagado: en Bårarp, "
+                                  "la única con tamices, el P20 medido fue de 17 a 19 cm; sin este modelo sale 15 a 20 y con él 11 a 13.") else None
     g = fem.granulometria((fem.fracturar(s0, lam) if hayf else s0) * fs, cola)
     if cebo and c[0].toggle("Cebo a media columna", key=f"fe_cm_{k}", help="Ajuste empírico, no simulado: −8 % en el P50 y −11 % en el P80."):
         g = fem.granulometria((fem.fracturar(s0, lam) if hayf else s0) * fs * fem.CEBO_MEDIO["p50"], cola)
@@ -249,11 +259,11 @@ def _curva(k, r, F, rqd, ref=None, xp=None, cebo=False):
     bo = st.number_input("Tamaño de bolo (cm)", 5., 300., 100. if k == "t" else 40., 5., key=f"fe_bo_{k}")
     st.markdown(f"**{100 * (1 - float(g.pasa(bo / 100))):.1f} %** de la roca queda sobre {bo:.0f} cm.")
     st.caption("Cada tamaño es el menor entre la distancia que dejan las grietas y juntas de la malla y el que da la teoría de Grady y Kipp, según qué tan rápido la onda estira la roca. "
-               "Las fracturas naturales cortan después esos fragmentos. La malla no ve los finos: se agregan con una curva Swebrec de ondulación 2.5" + (" y, bajo el P40, con la ley de potencia de Lownds (1996)." if hayf else "."))
+               "Las fracturas naturales cortan después esos fragmentos. La malla no ve los finos: se agregan con una curva Swebrec de ondulación 2.5" + (" y, bajo el P40, con la ley de potencia de Lownds (1996)." if cola else "."))
     lo, hi = ((.45, 1.2) if k == "t" else (.6, 2.)) if hayf else (.9, 1.3)
     st.info(f"P50 probable en campo: entre {100 * g.p50 * lo:.0f} y {100 * g.p50 * hi:.0f} cm. " + (
         ("Es el rango que cubrió a 8 de cada 10 voladuras en roca fracturada: 111 voladuras de banco en ocho sitios. En dos de ellos falló más. " if k == "t" else
-         "Es lo que salió en cinco comparaciones con tajeos en abanico: cuatro de dos estudios españoles y una de otra mina, donde el medido fue el doble del calculado. " + ("No hay contraste en frentes. " if k == "f" else "")) if hayf else
+         "Es lo que salió en cinco comparaciones con tajeos en abanico: cuatro de dos estudios españoles y una de otra mina, donde el medido fue el doble del calculado. " + {"f": "No hay contraste en frentes. ", "z": "No hay contraste en chimeneas ni piques. "}.get(k, "")) if hayf else
         "En roca masiva (seis voladuras de Bårarp) el P50 tamizado fue de 0.9 a 1.3 veces el calculado. ") + "Mide una voladura con fotos y corrige con el factor de sitio.")
     return g
 
@@ -326,6 +336,9 @@ def frentes():
         st.page_link(ss._pags["malla"], label="Ir a la malla", icon=":material/grid_on:")
         return
     H = d["holes"]
+    if "disparo" in H and H.disparo.nunique() > 1:
+        H = H[H.disparo == H.disparo.min()]
+        st.caption("El diseño tiene varios disparos: se simula el primero.")
     seq = ss.get("seq") if ss.get("seq_sig") == d["sig"] else None
     propia = seq is not None
     if not propia:
@@ -335,7 +348,7 @@ def frentes():
         except Exception as x:  # noqa: BLE001
             st.error(f"No se pudo armar la secuencia: {x}. Calcúlala en «Malla y voladura», pestaña Secuenciamiento.")
             return
-    T = {int(i): float(t) / 1000 for i, t in zip(seq.id, seq.t_ms)}
+    T = {int(i): float(t) / 1000 for i, t in zip(seq.id, seq.t_ms) if i in set(H.id)}
     m = macizo.datos()
     st.markdown(f"**{d['metodo']}** · {len(H)} taladros · {H.kg.sum():.0f} kg · {len(set(T.values()))} salidas")
     if not propia:
@@ -421,6 +434,219 @@ def frentes():
                    + ("**Con tu Q, de 9 o menos, allí el techo se sobreexcavó de 0.8 a 2.1 m** con voladura convencional; con voladura controlada en el contorno quedó 80 % de medias cañas. " if Q <= 9 else "Con Q mayor de 9, allí el techo se sobreexcavó menos de 0.5 m. ")
                    + ("Tu Q está fuera de ese rango. " if not .8 <= Q <= 24 else "") + "Con las juntas perpendiculares al avance hubo menos avance y más sobrerotura.")
     st.caption(NOTA + f" Esta corrida: {_mil(r.n)} elementos de {100 * r.h:.0f} cm, {r.seg:.0f} s de cálculo.")
+
+
+# ================================================================ CHIMENEAS, PIQUES Y PRODUCCIÓN
+def _secuencia(d, H, filas=False):
+    """Tiempos de salida (s): los tuyos si ya los calculaste para este diseño; si no, una secuencia automática. Con varios disparos, solo el primero."""
+    seq = ss.get("seq") if ss.get("seq_sig") == d["sig"] else None
+    propia = seq is not None
+    if "disparo" in H and H.disparo.nunique() > 1:
+        H = H[H.disparo == H.disparo.min()]
+        st.caption("El diseño tiene varios disparos: se simula el primero.")
+    if not propia:
+        opt = dict(classic=True, qmax=max(25., float(H.kg.max()) + .01), nmax=4, cut_single=True, method="Por filas" if filas else "Heurística", link=1.6, carpio_gap=not filas, simultaneous=d["simult"])
+        try:
+            seq, _ = sq.run_sequencing(H, d["fuentes"], opt, sq.SYSTEMS[2], dict(ms_m=25), d["rmr"])
+        except Exception as x:  # noqa: BLE001
+            st.error(f"No se pudo armar la secuencia: {x}. Calcúlala en «Malla y voladura», pestaña Secuenciamiento.")
+            st.stop()
+        st.info("Aún no calculas la secuencia, así que se usa una automática. Para simular la tuya, calcúlala en «Malla y voladura», pestaña Secuenciamiento.")
+    T = {int(i): float(t) / 1000 for i, t in zip(seq.id, seq.t_ms)}
+    return H[H.id.isin(T)], T
+
+
+def _entorno(k, d, h_min):
+    """Fallas, esfuerzos in situ, agua y juntas en los ejes de la labor."""
+    from comun import labor_ui
+    m, M_ = macizo.datos(), d["marco"]
+    F = labor_ui.fallas(d["clave"])
+    fam = [f for f in estructuras.familias() if f.get("espaciamiento")]
+    with st.expander("Esfuerzos in situ, agua, juntas y fallas", expanded=False):
+        c = st.columns(3)
+        pre = c[0].toggle("Esfuerzos in situ", value=True, key=f"fe_is_{k}")
+        prof, kh = macizo.campo(c[1], "prof"), macizo.campo(c[2], "k")
+        c = st.columns(4)
+        ag = c[0].number_input("Agua sobre el nivel más bajo (m)", 0., 1000., 0., 5., key=f"fe_ag_{k}")
+        moj = c[1].toggle("Taladros con agua", key=f"fe_mo_{k}")
+        cj = c[2].toggle(f"Familias de juntas ({len(fam)})", value=bool(fam), disabled=not fam, key=f"fe_ju_{k}")
+        con = c[3].toggle(f"Fallas ({len(F)})", value=bool(F), disabled=not F, key=f"fe_fa_{k}", help="Las que ubicaste en «Malla y voladura», pestaña de fallas de esta labor.")
+        sv = m["gamma"] * 9.81 * prof / 1000
+        if pre:
+            st.caption(f"Vertical {sv:.1f} MPa y horizontal {kh * sv:.1f} MPa. Más confinamiento hace más difícil romper: compruébalo apagándolo." + (" En taladros inclinados se omite el esfuerzo cortante que aparece al girar los ejes." if abs(M_.giro) > .01 else ""))
+        jf = [dict(n=M_.normal(q["dip"], q["dipdir"]), s=float(q["espaciamiento"]), largo=q.get("persistencia") or 0., nom=q["nombre"]) for q in fam]
+        if cj:
+            _juntas(jf, h_min, 0)
+        if moj and any("anfo" in str(e).lower() for e in d["holes"].explosivo.unique()):
+            st.warning("El ANFO no resiste el agua: con taladros mojados puede no detonar. Usa emulsión.")
+    fal = [dict(n=M_.normal(f["d"], f["a"]), p=(f["x"], f["y"], f["z"]), e=f["e"], r=f["r"], nom=f["n"]) for f in F] if con else []
+    kw = dict(fallas=fal, juntas=jf if cj else [], previo=(sv * 1e6, kh * sv * 1e6) if pre and sv > 0 else None, agua=ag, mojado=moj)
+    return m, jf, kw, ([(f["nom"], *f["n"], *f["p"], f["e"], f["r"]) for f in fal], [(*q["n"], q["s"], q["largo"]) for q in kw["juntas"]], kw["previo"], ag, moj)
+
+
+def _tabla_salidas(r):
+    st.dataframe([{"Salida": i + 1, "Tiempo (ms)": round(s.t * 1000), "Roca desprendida (m³)": round(s.vol, 2), "Velocidad, P95 (m/s)": round(s.vmax, 1),
+                   "Lectura": "Casi no rompió; puede salir con la siguiente" if s.vol < .02 else "Rompe"} for i, s in enumerate(r.s.salidas)], hide_index=True, width="stretch")
+
+
+def _referencia(d):
+    from core import fragmentation as fr
+    c = d.get("kr")
+    return (lambda z: fr.passing_model(c, z) / 100) if c else None
+
+
+SIN_CONTRASTE = "**Úsalo para comparar diseños, no como valor exacto.** "
+
+
+def pozos():
+    st.title("Elementos finitos en chimeneas y piques", anchor=False)
+    st.caption("Resuelve la pega en 3D con tus taladros reales, salida por salida: grietas, roca que se desprende, avance y daño alrededor.")
+    d = ss.get("_fem_pozo")
+    if not d:
+        st.info("Abre primero «Malla y voladura» con un diseño de **Chimenea**, **Pique** o **slot**. Esta página usa sus taladros, cargas, vacíos y secuencia.")
+        st.page_link(ss._pags["malla"], label="Ir a la malla", icon=":material/grid_on:")
+        return
+    H, T = _secuencia(d, d["holes"])
+    crater = "ráter" in d["metodo"]
+    st.markdown(f"**{d['clave']} · {d['metodo']}** · {len(H)} taladros · {len(set(T.values()))} salidas")
+    c = st.columns(2)
+    mal = c[0].selectbox("Malla de elementos", list(MALLAS), index=1, key="fe_ma_z", help="Elementos de 20, 15 o 10 cm. En chimeneas de menos de 2.5 m conviene la fina.")
+    ven = c[1].number_input("Tiempo que se calcula tras cada salida (ms)", 2., 30., 15. if crater else 10., 1., key=f"fe_ve_z{int(crater)}", help="Entre 5 y 10 ms, la roca arrancada cambia de 5 a 10 puntos.") / 1000
+    h = MALLAS[mal][0]
+    m, jf, kw, fk = _entorno("z", d, h)
+    o = _modelo("z", .7 if crater else 1.)
+    roca, _ = _roca("z", m["e"], m["nu"], m["gamma"], m["ucs"], macizo.sigma_t(), o)
+    macizo.aviso_q()
+    firma = (d["sig"], sorted(T.items()), mal, ven, sorted(o.__dict__.items()), roca, fk, [tuple(map(tuple, q)) for q in H.cargas], str(d["marco"]))
+    D = dict(d, holes=H)
+
+    def armar():
+        mo, C, x = fem.caso_pozo(D, T, roca, h, factor=o.factor, cebo_boca=d["boca"], **kw)
+        x.con = mo.proy.copy()
+        return mo, C, x
+
+    def planos(mo):
+        z = mo.o[2] + mo.forma[2] * mo.h / 2
+        return [(2, z), (1, 0.)]
+    r = _correr("z", firma, armar, ven, planos, o, 8)
+    x = r.x
+    vac = r.tipo == fem.VACIO
+    q = fem.sobre_pozo(r.tipo, r.D, x, r.h, r.o)
+    arr = float(vac[x.con].mean())
+    st.header("Resultado", anchor=False)
+    metric_row([("Roca del proyecto arrancada", f"{100 * arr:.0f} %"), ("Avance, media sección abierta", f"{q.avance:.2f} m de {x.L:.2f}"), ("Sobrerotura, percentil 90", f"{100 * q.rotura:.0f} cm"),
+                ("Velocidad de salida", f"{max(s.vmax for s in r.s.salidas):.0f} m/s")])
+    if x.corto:
+        st.caption(f"La carga es más larga que {fem.TRAMO:.0f} m: se simulan los {fem.TRAMO:.0f} m de abajo, que rompen hacia el nivel inferior.")
+    if arr < .7:
+        st.warning("Queda buena parte de la roca sin arrancar. Mira en «Salidas y daño» qué salidas no rompieron: puede faltar alivio o carga, o la malla de elementos es muy gruesa para taladros tan juntos.")
+    if crater:
+        from core.produccion import retardo_rebanadas
+        st.info("Se simula una sola rebanada. Con la tracción del macizo en 0.7, la roca arrancada cambió menos de 2 puntos entre mallas de 9 a 15 cm; con 1 pasaba de 1 a 92 %.")
+        st.warning(f"Si disparas varias rebanadas en un solo disparo, deja al menos {1000 * retardo_rebanadas(x.L):.0f} ms entre ellas para que la roca caiga (esponjamiento de 50 %, salida a 20 m/s). "
+                   "En una chimenea de 12 m con 75 ms, la sección se fue cerrando hasta congelarse; con 250 ms y rebanadas de 2.6 a 2.8 m salieron 32 m (Liu y otros, 2018). Este modelo no ve ese congelamiento.")
+    P, s = x.contorno, 1 if x.sube else -1
+    cie = [*map(tuple, P), tuple(P[0])]
+    ax, bx = P[:, 0].min(), P[:, 0].max()
+    lin = {0: [(cie, "#1f6fb2", "solid", "Proyecto")], 1: [([(ax, 0), (ax, s * x.L), (bx, s * x.L), (bx, 0), (ax, 0)], "#1f6fb2", "solid", "Proyecto")]}
+    a, b, g_, d_ = st.tabs(["Animación", "Hueco que queda (3D)", "Fragmentos", "Salidas y daño"])
+    with a:
+        _resultado("z", r, {"Sección": 0, "Corte por el eje": 1}, {0: ("x (m)", "y (m)"), 1: ("x (m)", "z (m)")}, lin, None)
+    with b:
+        L3 = [([p[0], p[1], zz], [w[0], w[1], zz]) for zz in (0, s * x.L) for p, w in zip(cie, cie[1:])]
+        ver(hueco3d(r, vac, "x (m)", "y (m)", "z (m)", [(L3, "#1f6fb2", "Proyecto")]), "fe_h_z", "Se ve el hueco que deja la pega y las grietas en la roca que queda.")
+    with g_:
+        _curva("z", r, jf, m.get("rqd", 75), _referencia(d))
+    with d_:
+        _tabla_salidas(r)
+        metric_row([("Sobrerotura media", f"{100 * q.media:.0f} cm"), ("Roca agrietada alrededor", f"{q.grietas:.1f} m")])
+        st.caption("Roca agrietada: hasta dónde está rota al menos la cuarta parte de la roca alrededor de la sección. Para el sostenimiento, tómalo como un indicio y no como la zona dañada definitiva.")
+        if not x.sube:
+            st.caption("La página no calcula hasta dónde sube el escombro: el modelo solo sigue los primeros milisegundos. No uses la velocidad de salida para decidir a qué altura retirar la plataforma y los equipos.")
+    st.caption(SIN_CONTRASTE + "Contraste: en el pique de 4.6 m del URL (Mohanty y otros, 1990) sale 93 a 96 % arrancado y el avance medido fue de 90 a 96 %. En chimeneas solo hay un caso con cráteres, donde la sección sale cerca del doble de la medida. El arranque concentra taladros a menos de dos elementos entre sí, así que su detalle es aproximado. " + NOTA + f" Esta corrida: {_mil(r.n)} elementos de {100 * r.h:.0f} cm, {r.seg:.0f} s de cálculo.")
+
+
+CELDAS = {"Rápida": 40000, "Normal": 90000, "Fina": 250000}
+QUE = dict(abanico="Anillos completos, con la abertura real del abanico y la galería de perforación.", crater="Cargas del fondo sobre el corte inferior. A lo largo, el patrón se repite.",
+           rebanada="Rebanada a media columna entre dos planos de simetría: sin efecto de la boca ni del fondo, y con la carga corrida aunque tu taladro lleve tacos intermedios.", completo="Taladros de largo completo, con su taco y su fondo.")
+
+
+def tajeos():
+    st.title("Elementos finitos en producción", anchor=False)
+    st.caption("Simula las primeras filas o anillos del tajeo con tus taladros reales: fragmentos, roca que no sale y rotura de las cajas.")
+    d = ss.get("_fem_taj")
+    if not d:
+        st.info("Abre primero «Malla y voladura» con un diseño de **Producción**. Sirve para taladros largos, vetas angostas, abanico, VCR, cámaras y pilares, y corte y relleno.")
+        st.page_link(ss._pags["malla"], label="Ir a la malla", icon=":material/grid_on:")
+        return
+    me, H = d["metodo"], d["holes"]
+    abanico, crater = "abanico" in me, me.startswith("VCR")
+    st.markdown(f"**{me}**")
+    H, T = _secuencia(d, H, not crater)
+    from core.produccion import burden_por_confinamiento, confinamiento
+    w_, q_ = d["sc"]["box"][3] - d["sc"]["box"][2], float(H.q.median()) if "q" in H else 0.
+    K_ = confinamiento(w_, float(H.B.median()), q_) if q_ > 0 and not crater else 1.
+    if K_ > 1.1:
+        st.warning(f"Confinamiento: con {w_:.1f} m de ancho y burden de {H.B.median():.2f} m, " + (f"las cajas reducen el cráter {K_:.1f} veces. " if math.isfinite(K_) else "la carga por metro no alcanza a formar cráter. ") +
+                   f"El gráfico de An y otros (2018), escalado a tu carga, admite hasta {burden_por_confinamiento(w_, q_):.2f} m.")
+    c = st.columns(3)
+    n = c[0].number_input("Anillos" if abanico else "Filas a lo largo" if crater else "Filas", 1, 4, 1 if abanico else 3 if crater else 2, key=f"fe_fi_{int(abanico)}{int(crater)}")
+    mal = c[1].selectbox("Malla de elementos", list(CELDAS), index=1, key="fe_ma_j", help="Unos 40, 90 o 250 mil elementos. Con la fina, un abanico tarda cerca de 3 minutos o más.")
+    ven = c[2].number_input("Tiempo que se calcula tras cada salida (ms)", 10., 60., 20., 5., key="fe_ve_j", help="Con 10 ms, parte de la roca que solo vibra se cuenta como suelta y la rotura de cajas sale exagerada. Las salidas separadas por menos de este tiempo se resuelven juntas.") / 1000
+    m, jf, kw, fk = _entorno("j", d, .2)
+    o = _modelo("j", .7 if crater else 1.)
+    roca, _ = _roca("j", m["e"], m["nu"], m["gamma"], m["ucs"], macizo.sigma_t(), o)
+    macizo.aviso_q()
+    firma = (d["sig"], sorted(T.items()), mal, ven, n, sorted(o.__dict__.items()), roca, fk, [tuple(map(tuple, q)) for q in H.cargas], str(d["marco"]))
+    D = dict(d, holes=H)
+
+    def armar():
+        mo, C, x = fem.caso_tajeo(D, T, roca, int(n), CELDAS[mal], factor=o.factor, cebo_boca=d["boca"], **kw)
+        x.con, x.kg = mo.proy.copy(), sum(q["q"] * float(np.linalg.norm(q["b"] - q["a"])) for q in C)
+        return mo, C, x
+
+    def planos(mo):
+        x = N(y=mo.o[1] + mo.forma[1] * mo.h / 2)
+        e = 0 if abanico or crater else 2
+        lo, hi = mo.o[e], mo.o[e] + mo.forma[e] * mo.h
+        v = .4 * float(H.B.median()) if abanico else (lo + hi) / 2
+        return [(e, v), (1, x.y)]
+    r = _correr("j", firma, armar, ven, planos, o, 8)
+    x = r.x
+    vac = r.tipo == fem.VACIO
+    arr = float(vac[x.con].mean()) if x.con.any() else 0.
+    Z = fem.sobre_ancho(r.tipo, r.D, x, r.h, r.o)
+    dil = sum(q[1] for q in Z.values()) / max(x.y[1] - x.y[0], .1)
+    st.header("Resultado", anchor=False)
+    st.caption(QUE[x.tipo])
+    metric_row([("Roca del proyecto arrancada", f"{100 * arr:.0f} %"), ("Factor de carga simulado", f"{x.kg / x.vol:.2f} kg/m³"), ("Sobrerotura de cajas", f"{100 * max(q[1] for q in Z.values()):.0f} cm"), ("Dilución por voladura", f"{100 * dil:.0f} %")])
+    ancho = x.y[1] - x.y[0]
+    if arr < .7:
+        st.warning("Queda buena parte de la roca sin arrancar. " + (f"El tajeo mide {ancho:.1f} m de ancho y el burden {x.B:.2f} m: las cajas confinan la voladura. Dos estudios de vetas angostas usan burdens de 0.55 a 0.8 m; prueba con uno menor o con más carga."
+                                                                    if ancho < 3 * x.B else "Prueba con más tiempo calculado, menos burden o más carga."))
+    if crater:
+        st.info("Contraste con la mina Luossavaara (Niklasson, 1985), taladros de 165 mm: el avance por disparo sale entre 3 y 19 % por debajo del medido en los cuatro módulos. "
+                "Con el RQD de esa mina (80 a 100 %, aquí 90 %), el P50 sale de 1.1 a 2.1 veces el medido; como roca masiva, de 1.9 a 3.6 veces. Pon tu RQD en «Fragmentos».")
+    (y0, y1), (z0, z1), (x0, x1) = x.y, x.z, x.x
+    caja = lambda a, b, c_, d__: [([(a, c_), (b, c_), (b, d__), (a, d__), (a, c_)], "#1f6fb2", "solid", "Proyecto")]
+    ej = x.ejes
+    if x.tipo in ("abanico", "crater"):
+        pl, ejes, lin = {"De caja a caja": 0, "A lo largo del tajeo": 1}, {0: (ej[1], ej[2]), 1: (ej[0], ej[2])}, {0: caja(y0, y1, z0, z1), 1: caja(x0, x1, z0, z1)}
+    else:
+        pl, ejes, lin = {"Transversal a los taladros": 0, "A lo largo de los taladros": 1}, {0: (ej[0], ej[1]), 1: (ej[0], ej[2])}, {0: caja(x0, x1, y0, y1), 1: caja(x0, x1, z0, z1)}
+    a, b, g_, d_ = st.tabs(["Animación", "Hueco que queda (3D)", "Fragmentos", "Salidas y cajas"])
+    with a:
+        _resultado("j", r, pl, ejes, lin, None)
+    with b:
+        ver(hueco3d(r, vac, *ej), "fe_h_j", "Se ve el hueco que deja la voladura y las grietas en la roca que queda.")
+    with g_:
+        _curva("j", r, jf, m.get("rqd", 75), _referencia(d))
+    with d_:
+        _tabla_salidas(r)
+        st.dataframe([{"Caja": k, "Sobrerotura media (m)": round(q[1], 2), "Sobrerotura, percentil 90 (m)": round(q[0], 2), "Roca agrietada (m)": round(q[2], 1)} for k, q in Z.items()], hide_index=True, width="stretch")
+        st.caption("Los lados se cuentan mirando en el sentido de avance del dibujo. Es solo la rotura por la voladura: no incluye lo que se cae después por la altura y el tiempo abierto del tajeo; para eso usa el gráfico de estabilidad de Mathews. "
+                   "Las cajas se simulan con la misma roca que el mineral.")
+    st.caption(SIN_CONTRASTE + "Los fragmentos se contrastaron solo con cinco tajeos en abanico, y con una simulación más simple. En VCR hay contraste de avance (cuatro módulos). No hay para banqueo, corte y relleno ni para la rotura de cajas. " + NOTA + f" Esta corrida: {_mil(r.n)} elementos de {100 * r.h:.0f} cm, {r.seg:.0f} s de cálculo.")
 
 
 def _mil(v):

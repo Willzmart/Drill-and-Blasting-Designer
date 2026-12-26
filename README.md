@@ -273,6 +273,48 @@ La página de inicio muestra la versión. Si quedaron archivos de otra, la app l
 | Castillos de madera | No calcula sobre 3.1 m: la correlación daba resistencias negativas |
 | Proyecto guardado | Incluye la sección de la labor |
 
+## Modelo de finos en todas las mallas (versión 19)
+
+Bajo el P40 la curva sigue P = 0.4·(x/x40)^(2/3) (Lownds, 1996). Casi siempre da más finos que Kuz-Ram; si la uniformidad n es menor que 2/3 (mallas fuera de rango) da menos. No cambia el P50, el P80, el P99 ni el burden óptimo. Se puede apagar en cada pantalla.
+
+- **Subterránea** (avance, chimenea, pique y producción): Kuz-Ram, KCO y la ruta de aprendizaje automático, en «Fragmentación (P80)».
+- **Superficie**: Kuz-Ram en todos los módulos con malla. En la rampa se calcula fila por fila y se mezcla por volumen; en la escollera se usa el reparto de la tabla 20.10 y la ley solo reparte los finos (menos de 50 kg); en la prevoladura la curva es orientativa. xP-frag se ajustó con finos medidos hasta el P5: solo debajo sigue la ley. Roca ornamental y taqueo no tienen malla de voladura con granulometría.
+- **Elementos finitos**: encendido con roca fracturada y apagado en roca masiva, donde los tamices de Bårarp dan la razón a la curva sin la ley.
+
+Contraste: diez curvas medidas (Kevitsa, El Aljibe, Rocha y MATSA), cada una con su P50 y su P80 medidos. El P20 calculado entre el medido pasa de 1.25 a 1.00 en promedio, pero el error típico por voladura casi no cambia (factor 1.32 a 1.31): mejora en siete y empeora en las dos de Kevitsa y en Rocha con RQD de 55 %. No hay granulometrías medidas de avances, chimeneas ni piques.
+
+## Elementos finitos en chimeneas, piques y producción (versión 20)
+
+Dos páginas nuevas en «Simulación». Usan los taladros, cargas, vacíos, secuencia, fallas y juntas del último diseño hecho en «Malla y voladura».
+
+- **Chimeneas, piques y slot**: los siete métodos de chimenea, los siete de pique y el slot. Las cargas de más de 5 m se cortan a los 4 m de abajo. En el banqueo de pique la otra mitad del fondo va más baja; en la espiral, el escalón se representa con una ranura.
+- **Producción**: los nueve métodos. Abanico con anillos completos y galería; VCR con las cargas del fondo y el patrón repetido a lo largo; paralelos de hasta 9 m con su largo completo; más largos, una rebanada a media columna entre dos planos de simetría y con la columna corrida.
+- Rompiendo hacia arriba (chimenea, VCR, realce), los cuerpos de roca rota de dos elementos o más caen por su peso.
+
+**Sensibilidad** (diseños por defecto). LBH: P50 de 40, 39 y 32 cm con elementos de 30, 20 y 15 cm. Abanico: P50 de 46, 43 y 34 cm con 27, 24 y 17 cm, y entre 69 y 75 % de roca arrancada. Realce en 2 m de ancho con taladros de 38 mm: con burden de 1.32 m casi no rompe y con 0.55 a 0.7 m sí.
+
+Tiempo calculado: en producción se usan 20 ms; con 40 ms casi no cambia, pero con 10 ms el modelo cuenta como suelta roca que solo vibra y exagera la rotura de cajas. En piques y chimeneas, la roca arrancada cambia de 5 a 20 puntos según el tiempo y el umbral de velocidad. La página no calcula hasta dónde sube el escombro en un pique.
+
+**Sin contraste** con mediciones: chimeneas con cuele, banqueo, corte y relleno, y rotura de cajas. Cajas y mineral usan la misma roca. En ejes inclinados se omite el esfuerzo cortante in situ.
+
+## Contraste con ensayos publicados (versión 21)
+
+| Caso | Medido | Elementos finitos |
+|---|---|---|
+| Cráter de 3 kg, skarn (Liu y otros, 2018): profundidad crítica | 1.7 a 1.9 m | 1.1 a 1.5 m con la tracción de laboratorio; 1.7 a 1.9 m con el 70 % (ajustado aquí) |
+| Mismo ensayo: volumen a la profundidad óptima | 2.0 m³ | 6.8 m³ con umbral de 1 m/s; 2.6 m³ con 2 m/s |
+| Cráter de 0.15 kg, gneis fracturado (Huang y otros, 2025): profundidad crítica | 1.05 a 1.15 m | 0.35 a 0.55 m con el 100 %; 0.75 a 0.95 m con el 30 % |
+| VCR de Luossavaara, 165 mm (Niklasson, 1985): avance por disparo en cuatro módulos | 2.4, 3.1, 3.0 y 2.6 m | 2.1, 2.5, 2.9 y 2.4 m con el 70 % (sin ajustar) |
+| Misma VCR: K50 | 0.10 a 0.18 m | 0.20 a 0.24 m con RQD de 90 % (la mina informa 80 a 100 %); 0.34 a 0.42 m como roca masiva |
+| Pique de 4.6 m, URL (Mohanty y otros, 1990): avance | 90 a 96 % | 93 a 96 % de roca arrancada |
+| Chimenea de 12 m en cuatro rebanadas (Liu y otros, 2018): sección a 3, 6 y 9 m | 44, 32 y 9 m² | 83, 73 y 83 m²: no reproduce el congelamiento |
+
+En el pique se supusieron las densidades de carga y las propiedades del granito, que el paper no da; en la VCR, el orden de salida, la VOD, el módulo (de Vp = 6000 m/s) y un esfuerzo de 3 MPa. Las secciones medidas de la chimenea se leyeron de la figura 7d.
+
+Por eso los métodos por cráter usan el 70 % de la tracción de laboratorio y los demás, el 100 %. La chimenea VCR de ejemplo ya no depende de la malla: 96 a 97 % de roca arrancada con elementos de 9 a 15 cm; antes, de 1 a 92 %.
+
+También son nuevos el cálculo de E_t y Δo desde un ensayo de cráter propio, la alerta de confinamiento en vetas (An y otros, 2018; modelo numérico, taladro de 45 mm, escalado con la raíz de la carga por metro, lo que es un criterio propio) y el retardo mínimo entre rebanadas.
+
 ## Límites
 
 - El vuelco no tiene FS ni fuerza de anclaje. El agua se simplifica como un porcentaje; no hay flujo ni superficie freática.

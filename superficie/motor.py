@@ -141,6 +141,47 @@ def lilly(p):
     return .5 * (p.rmd + p.jps + p.jpo + max(0, 25 * p.sg - 50) + p.hd)
 
 
+COLA = 2 / 3                                                     # finos: bajo el P40, P = 0.4·(x/x40)^(2/3) (Lownds, 1996)
+
+
+def con_finos(pasa, xr, pr=.4):
+    """Curva `pasa` con la ley de potencia de Lownds bajo el tamaño xr, donde pasa pr."""
+    return lambda z: np.where(np.asarray(z) < xr, pr * (np.maximum(z, 0) / xr) ** COLA, pasa(z))
+
+
+def tamano(pasa, pr, a=1e-3, b=1e4):
+    """Tamaño en que pasa la fracción pr, por bisección en logaritmos."""
+    for _ in range(60):
+        m = math.sqrt(a * b)
+        a, b = (m, b) if float(pasa(m)) < pr else (a, m)
+    return b
+
+
+def curva_filas(p, hs):
+    """Rampa: Kuz-Ram con finos de cada fila, con su propia malla y altura, mezclados por volumen. Devuelve la curva y el P80 de cada fila."""
+    q = []
+    for i in sorted({h.r for h in hs}):
+        h = next(z for z in hs if z.r == i)
+        v = h.B * h.S * h.H
+        if h.t.Q > 0 and v > 0:
+            q.append((kuzram(p.con(B=h.B, S=h.S, H=h.H), h.t.con(CE=h.t.Q / v)), v * sum(z.r == i for z in hs)))
+    if not q:
+        return None
+    V = sum(v for _, v in q)
+    c = {n: (lambda z, n=n: sum(v * k[n](z) for k, v in q) / V) for n in ("pasa", "pasa0")}
+    return N(**c, p20=tamano(c["pasa"], .2), x50=tamano(c["pasa"], .5), p80=tamano(c["pasa"], .8), filas=[k.p80 for k, _ in q], fuera=sum(k.n <= .4 for k, _ in q))
+
+
+def curva_escollera(ucs, sg):
+    """Reparto de la tabla 20.10 (López Jimeno) como curva, con el lado del cubo del mismo peso. Los finos (menos de 50 kg) siguen la ley de Lownds."""
+    a, b, c, d = (50, 25, 15, 10) if ucs >= 100 else (30, 20, 25, 25)
+    x = [100 * (m / sg) ** (1 / 3) for m in (.05, .2, 1., 3., 10.)]     # cm; entre 200 kg y 1 t la tabla no da nada
+    y = [d / 100, (c + d) / 100, (c + d) / 100, (b + c + d) / 100, 1.]
+    pasa0 = lambda z: np.interp(np.log(np.maximum(z, 1e-9)), np.log(x), y, left=0.)
+    pasa = lambda z: np.where(np.asarray(z) < x[0], y[0] * (np.maximum(z, 0) / x[0]) ** COLA, pasa0(z))
+    return N(pasa=pasa, pasa0=pasa0, x50kg=x[0], p20=tamano(pasa, .2), x50=tamano(pasa, .5), p80=tamano(pasa, .8))
+
+
 def kuzram(p, t):
     """MPV 32-4.3. Se usa 14·B/D: el libro imprime 14·D/B."""
     A = .12 * lilly(p) * (p.fA or 1)
@@ -149,7 +190,9 @@ def kuzram(p, t):
          * (abs(t.lf - t.lc) / t.l + .1) ** .1 * t.l / p.H)
     n = max(.4, n * 1.1 if p.tres else n)
     xc = x50 / .693 ** (1 / n)
-    return N(A=A, x50=x50, n=n, xc=xc, p80=xc * math.log(5) ** (1 / n), pasa=lambda x: 1 - np.exp(-((x / xc) ** n)))
+    base = lambda x: 1 - np.exp(-((np.maximum(x, 0) / xc) ** n))
+    q = lambda f: xc * (-math.log(1 - f)) ** (1 / n)
+    return N(A=A, x50=x50, n=n, xc=xc, p80=q(.8), p20=q(.4) * .5 ** (1 / COLA), pasa=con_finos(base, q(.4)), pasa0=base)
 
 
 # xP-frag: Ouchterlony y Sanchidrián (2019), ec. 85. Los parámetros se leyeron de sus figuras 15 y 16 (curvas suavizadas); κ sigue su ecuación 80.
@@ -171,7 +214,8 @@ def xpfrag(B, S, H, inc, q, en, ucs, E, vp, dt, sj=None, jo=1.):
     x = Lc * k * jf * (B / Lc / math.cos(math.radians(inc))) ** h * ((ucs * 1e6) ** 2 / (2 * E * 1e9) / (q * en * 1e6 * Lc ** la)) ** ka * ft
     x = np.maximum.accumulate(x)
     f = lambda p: float(np.exp(np.interp(p, P, np.log(x))))
-    return N(P=P, x=x, p20=f(20), x50=f(50), p80=f(80), pasa=lambda z: np.interp(np.log(np.maximum(z, 1e-9)), np.log(x), P / 100, left=0., right=1.))
+    base = lambda z: np.interp(np.log(np.maximum(z, 1e-9)), np.log(x), P / 100, left=0., right=1.)
+    return N(P=P, x=x, p20=f(20), x50=f(50), p80=f(80), pasa=con_finos(base, x[0], .05))       # se ajustó hasta el P5: solo debajo sigue la ley de Lownds
 
 
 def hudaverdi(B, S, H, D, T, q, xb, E):

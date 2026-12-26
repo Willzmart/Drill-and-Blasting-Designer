@@ -10,7 +10,7 @@ from pathlib import Path
 
 import streamlit as st
 
-VERSION = "18.0"
+VERSION = "21.0"
 RAIZ = Path(__file__).resolve().parent
 PAQUETES = ("calculos", "comun", "core", "nucleo", "superficie", "vistas")
 
@@ -98,6 +98,8 @@ P = dict(inicio=st.Page("paginas/inicio.py", title="Inicio", icon=":material/hom
          superficie=st.Page("paginas/superficie.py", title="Voladura de superficie", url_path="superficie", icon=":material/terrain:"),
          vibsup=st.Page("paginas/vibraciones_sup.py", title="Vibraciones de superficie", url_path="vibraciones-superficie", icon=":material/vibration:"),
          femf=_s(simulacion.frentes, "Elementos finitos en frentes", "fem-frentes", "blur_on"),
+         femz=_s(simulacion.pozos, "Elementos finitos en chimeneas y piques", "fem-pozos", "vertical_align_center"),
+         femj=_s(simulacion.tajeos, "Elementos finitos en producción", "fem-produccion", "grain"),
          femt=_s(simulacion.taludes, "Elementos finitos en taludes", "fem-taludes", "blur_linear"),
          emp=_s(simulacion.empirico, "Daño empírico (H–P, Heelan, energía)", "dano-empirico", "adjust"),
          taludes=st.Page("paginas/taludes.py", title="Sostenimiento de taludes", url_path="taludes", icon=":material/landslide:"))
@@ -105,9 +107,9 @@ for k, (mod, tit, ic) in SOST.items():
     P[k] = _p(mod, tit, k, ic, True)
 pg = st.navigation({"": [P["inicio"]], "Macizo": [P["macizo"], P["clasif"], P["disc"]], "Voladura subterránea": [P["malla"], P["vib"], P["tl"]],
                     "Sostenimiento": [P["labor"], *(P[k] for k in SOST)], "Superficie": [P["superficie"], P["vibsup"], P["taludes"]],
-                    "Simulación": [P["femf"], P["femt"], P["emp"]]}, position="top")
+                    "Simulación": [P["femf"], P["femz"], P["femj"], P["femt"], P["emp"]]}, position="top")
 st.set_page_config(page_title=f"{pg.title} · Voladura y sostenimiento", page_icon=":material/construction:",
-                   layout="wide" if pg.url_path in ("malla", "superficie", "tajeo", "fem-frentes", "fem-taludes", "dano-empirico") else "centered",
+                   layout="wide" if pg.url_path in ("malla", "superficie", "tajeo", "fem-frentes", "fem-pozos", "fem-produccion", "fem-taludes", "dano-empirico") else "centered",
                    initial_sidebar_state="collapsed" if pg.url_path == "superficie" else "auto")
 ss["_pags"] = P
 if memoria.entrar(pg.url_path or "inicio") and pg.url_path == "superficie" and "v" in ss:

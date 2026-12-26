@@ -1041,3 +1041,61 @@ def _kg_per_blast(res, o):
     if res.metodo in (PROD_METHODS[5], PROD_METHODS[7]) or (res.metodo == PROD_METHODS[8] and o.orient_h):
         return float(h[h.grupo >= 0].kg.sum())
     return float(h[(h.grupo >= 0) & (h.grupo < o.rows_blast)].kg.sum())
+
+
+# ---------------------------------------------------------------- ensayo de cráter y confinamiento en vetas
+def ensayo_crater(Q, prof, vol):
+    """Ensayo de cráter con carga fija Q (kg): profundidades del centro (m) y volúmenes (m³). Livingston: N = E_t·Q^(1/3).
+    Devuelve dict(N, rango, Et, do, delta, Vo, r): N es el punto medio entre el tiro más profundo con cráter y el siguiente sin él (rango: ambos);
+    do, la profundidad de mayor volumen de una parábola en escala logarítmica del volumen. None si no alcanza la información."""
+    p, v = np.asarray(prof, float), np.asarray(vol, float)
+    k = np.isfinite(p) & np.isfinite(v) & (p > 0) & (v >= 0)
+    p, v = p[k], v[k]
+    if Q <= 0 or (v > 0).sum() < 3:
+        return None
+    a = float(p[v > 0].max())
+    b = p[(v == 0) & (p > a)]
+    N = (a + float(b.min())) / 2 if len(b) else a
+    x, y = p[v > 0], v[v > 0]
+    do = float(x[np.argmax(y)])
+    if len(set(x)) >= 4:                                          # volumen = V·x²·(1 − x/N)^m: cero en la cara y en la profundidad crítica
+        d = np.linspace(.2, .9, 141)
+        best = None
+        for m in np.linspace(.3, 3., 28):
+            f = x ** 2 * np.maximum(1 - x / (1.03 * max(N, a)), 1e-6) ** m
+            c = (f @ y) / (f @ f)
+            e = ((c * f - y) ** 2).sum()
+            if best is None or e < best[0]:
+                g = (d * N) ** 2 * np.maximum(1 - d * N / (1.03 * max(N, a)), 1e-6) ** m
+                best = (e, float(d[np.argmax(g)] * N), float(c * g.max()))
+        do, Vo = best[1:]
+    else:
+        Vo = float(y.max())
+    return dict(N=N, rango=(a, float(b.min()) if len(b) else None), Et=N / Q ** (1 / 3), do=do, delta=do / N, Vo=Vo, r=math.sqrt(3 * Vo / math.pi / do))
+
+
+def resistencia_por_et(Et):
+    """Resistencia a tracción del macizo / de laboratorio con que los elementos finitos dan ese E_t (dos ensayos simulados: 3 kg en skarn y 0.15 kg en gneis)."""
+    return float(np.interp(Et, [.87, 1.17, 1.35, 1.6], [1., .7, .5, .3]))
+
+
+def confinamiento(ancho, B, q, qref=2.07):
+    """Coeficiente de confinamiento de An y otros (2018): cráter con cara libre infinita / cráter en una veta de ese ancho. K = 1 + 20.5·e^((B−1)/0.25)·e^(−w/0.42).
+    Lo ajustaron con PFC y LS-DYNA para un taladro de 45 mm con emulsión (2.07 kg/m); aquí las longitudes se escalan con √(q/2.07). inf si no se forma cráter."""
+    s = math.sqrt(max(q, 1e-6) / qref)
+    w, D = ancho / s, B / s
+    return math.inf if D >= 1.5 else 1 + 20.5 * math.exp((D - 1) / .25) * math.exp(-w / .42)
+
+
+def burden_por_confinamiento(ancho, q, K=2.68):
+    """Mayor burden (m) con K por debajo del límite en que el cráter ya no se forma bien."""
+    a, b = .05, 5.
+    for _ in range(50):
+        m = (a + b) / 2
+        a, b = (m, b) if confinamiento(ancho, m, q) < K else (a, m)
+    return a
+
+
+def retardo_rebanadas(H, v0=20., esponja=1.5, g=9.81):
+    """Retardo mínimo (s) entre rebanadas de altura H para que la roca rota despeje: esponja·H = v0·t + g·t²/2 (Liu y otros, 2018)."""
+    return (-v0 + math.sqrt(v0 * v0 + 2 * g * esponja * H)) / g

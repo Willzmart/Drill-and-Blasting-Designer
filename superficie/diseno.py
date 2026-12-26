@@ -238,6 +238,7 @@ def calcular(S):
     R.sq = M.tiempos(hs, p, R.pc)
     R.k, R.kz, R.bi = M.kuzram(pk, R.t), m.kz is not False, M.lilly(p)
     R.xp, R.sj = None, None
+    R.gr = R.k if R.kz or S["mod"] == "prevol" else M.curva_filas(p, hs) if S["mod"] == "rampa" else M.curva_escollera(p.ucs, p.sg)
     if R.kz:                                                     # separación media: la de las familias mapeadas o la que corresponde a JPS
         s = [f.s for f in R.fam.out if f.s and f.s > 0] if R.get("fam") else []
         R.sj = sum(s) / len(s) if s else {10: .05, 20: .5}.get(p.jps)
@@ -570,7 +571,7 @@ def a_json(S, R):
             inclinacion_filas=None if p.filas is not None else [next(h.inc for h in R.hs if h.r == i) for i in range(R.nr)],
             burden=s.B, espaciamiento=s.S, taco=s.T, pasadura=s.J, explosivo_columna=p.col.n, explosivo_fondo=p.fon.n if p.fon else None,
             kg_taladro=r(R.t.Q, 1), factor_carga_kg_t=r(R.t.fc, 3), factor_energia_mj_t=r(R.t.fe, 3), vod=p.col.vod,
-            p80_cm_kuzram=r(R.k.p80, 1) if R.kz else None, x50_cm_kuzram=r(R.k.x50, 1) if R.kz else None, consumo_kg_m3=r(R.kgm3, 3),
+            p80_cm_kuzram=r(R.k.p80, 1) if R.kz else None, x50_cm_kuzram=r(R.k.x50, 1) if R.kz else None, p20_cm_kuzram_finos=r(R.k.p20, 1) if R.kz else None, consumo_kg_m3=r(R.kgm3, 3),
             kg_por_retardo=r(R.sq.mic, 1), ppv_mm_s=r(R.ppv, 2), distancia_m=s.dist),
         contorno=dict(
             angulo_talud=s.ang if p.pared else None, angulo_cara=s.cara or None,
@@ -622,7 +623,7 @@ def reporte(S, R):
         o.append(f"Cámara de aire en producción: {fx(R.hs[0].t.aire.a)} a {fx(R.hs[0].t.aire.b)} m")
     o.append(f"Secuencia: {fx(s.trb, 0)} ms entre taladros, {fx(s.trf, 0)} ms entre filas; {fx(R.sq.mic, 0)} kg por retardo (8 ms)")
     if R.kz:
-        o.append(f"P80 {fx(R.k.p80, 0)} cm, X50 {fx(R.k.x50, 0)} cm (Kuz-Ram)")
+        o.append(f"P80 {fx(R.k.p80, 0)} cm, X50 {fx(R.k.x50, 0)} cm (Kuz-Ram), P20 {fx(R.k.p20, 0)} cm (con finos de Lownds)")
     o += [f"PPV {fx(R.ppv)} mm/s a {fx(s.dist, 0)} m; límite {fx(R.lim)} mm/s", f"Volumen {fx(R.V, 0)} m³, {fx(R.ton, 0)} t; costo US$ {fx(R.ust, 2)}/t",
           "Insumos: " + "; ".join(f"{a['insumo']} {fx(a['cantidad'], 0)} {a['unidad']}" for a in pedido(R))]
     if s.jun or s.fal:
